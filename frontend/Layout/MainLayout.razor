@@ -2,10 +2,12 @@
 @using global::Chat.Client.State
 @using global::Chat.Client.Models
 @using global::Chat.Client.Services
+@using Microsoft.JSInterop
 @implements IAsyncDisposable
 @inject AuthState Auth
 @inject PresenceState Presence
 @inject ChatHubClient Hub
+@inject IJSRuntime JS
 
 <main>
     @Body
@@ -15,6 +17,32 @@
     // Retry only if the initial SignalR connection failed or automatic reconnect exhausted.
     private readonly PeriodicTimer _reconnectRetryTimer = new(TimeSpan.FromSeconds(8));
     private Task? _reconnectRetryTask;
+    private IJSObjectReference? _presenceVisibilityModule;
+    private DotNetObjectReference<MainLayout>? _presenceCallback;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
+        try
+        {
+            _presenceVisibilityModule = await JS.InvokeAsync<IJSObjectReference>(
+                "import", "./js/presence-visibility.js");
+            _presenceCallback = DotNetObjectReference.Create(this);
+            await _presenceVisibilityModule.InvokeVoidAsync("watchPresence", _presenceCallback);
+        }
+        catch (JSException)
+        {
+            // Presence snapshots still refresh on authentication and SignalR reconnect.
+        }
+    }
+
+    [JSInvokable]
+    public Task OnPresencePageActivated() => InvokeAsync(async () =>
+    {
+        if (Auth.IsAuthenticated)
+            await Presence.RefreshAsync();
+    });
 
     protected override void OnInitialized()
     {
@@ -95,6 +123,13 @@
         Hub.PresenceChanged -= OnPresenceChangedAsync;
         Hub.Reconnected -= OnHubReconnectedAsync;
         _reconnectRetryTimer.Dispose();
+        if (_presenceVisibilityModule is not null)
+        {
+            try { await _presenceVisibilityModule.InvokeVoidAsync("unwatchPresence"); }
+            catch (JSDisconnectedException) { }
+            await _presenceVisibilityModule.DisposeAsync();
+        }
+        _presenceCallback?.Dispose();
         if (_reconnectRetryTask is not null)
             await _reconnectRetryTask;
         await Hub.StopAsync();

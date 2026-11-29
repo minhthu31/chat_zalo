@@ -1,9 +1,11 @@
 @using global::Chat.Client.Models
 @using global::Chat.Client.Components.Shared
 @using global::Chat.Client.Services
+@using global::Chat.Client.State
 @implements IDisposable
 @inject IFriendshipApiClient Friendships
 @inject IBlockApiClient Blocks
+@inject PresenceState Presence
 @inject IJSRuntime JS
 
 <aside class="conversation-details" aria-label="Thông tin hội thoại">
@@ -72,6 +74,7 @@
     }
     private Task SetBlock(bool value) => Change(async id => {
         if (value) await Blocks.BlockAsync(id); else await Blocks.UnblockAsync(id);
+        await Presence.RefreshAsync();
         notice = value ? "Đã chặn người dùng." : "Đã bỏ chặn người dùng.";
     });
     private async Task Change(Func<Guid, Task> operation) {
