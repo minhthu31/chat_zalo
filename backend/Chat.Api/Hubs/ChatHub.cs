@@ -121,18 +121,10 @@ namespace chat_zalo.Hubs
             }
 
             await base.OnConnectedAsync();
-            var gate = _tracker.GetPresenceGate(userId);
-            await gate.WaitAsync();
-            try
-            {
-                var change = _tracker.AddConnection(Context.ConnectionId, userId);
-                if (change is not null)
-                    await PublishPresenceAsync(change);
-            }
-            finally
-            {
-                gate.Release();
-            }
+            using var gate = await _tracker.AcquirePresenceGateAsync(userId);
+            var change = _tracker.AddConnection(Context.ConnectionId, userId);
+            if (change is not null)
+                await PublishPresenceAsync(change);
         }
 
         public override async Task OnDisconnectedAsync(Exception? exception)
@@ -141,19 +133,11 @@ namespace chat_zalo.Hubs
             {
                 if (TryGetAuthenticatedUserId(out var userId))
                 {
-                    var gate = _tracker.GetPresenceGate(userId);
                     // ConnectionAborted is already cancelled here. Cleanup must still run.
-                    await gate.WaitAsync();
-                    try
-                    {
-                        var change = _tracker.RemoveConnection(Context.ConnectionId);
-                        if (change is not null)
-                            await PublishPresenceAsync(change);
-                    }
-                    finally
-                    {
-                        gate.Release();
-                    }
+                    using var gate = await _tracker.AcquirePresenceGateAsync(userId);
+                    var change = _tracker.RemoveConnection(Context.ConnectionId);
+                    if (change is not null)
+                        await PublishPresenceAsync(change);
                 }
             }
             finally

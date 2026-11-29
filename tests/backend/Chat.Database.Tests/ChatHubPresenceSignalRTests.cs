@@ -53,6 +53,50 @@ public sealed partial class ChatHubSignalRTests
     }
 
     [Fact]
+    public async Task Presence_Tracker_GatesAreIndependentForUsersWithSameOldBucket()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var tracker = new ChatConnectionTracker(cache);
+        // These distinct IDs have the same bucket in the previous 64-gate implementation.
+        var a = Guid.Parse("00000001-0000-0000-0000-000000000000");
+        var b = Guid.Parse("00000041-0000-0000-0000-000000000000");
+        Assert.NotEqual(a, b);
+        Assert.Equal((uint)a.GetHashCode() % 64u, (uint)b.GetHashCode() % 64u);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var first = await tracker.AcquirePresenceGateAsync(a, timeout.Token);
+        var sameUser = tracker.AcquirePresenceGateAsync(a, timeout.Token);
+        Assert.False(sameUser.IsCompleted);
+
+        // B must finish acquiring its own gate while A still holds its gate.
+        using (await tracker.AcquirePresenceGateAsync(b, timeout.Token))
+        {
+            Assert.False(sameUser.IsCompleted);
+        }
+
+        first.Dispose();
+        Task<IDisposable> queued;
+        using (await sameUser)
+        {
+            queued = tracker.AcquirePresenceGateAsync(a, timeout.Token);
+            Assert.False(queued.IsCompleted);
+            // Cancelling another waiter must not unlock A or invalidate the queued waiter.
+            using var cancelled = new CancellationTokenSource();
+            var cancelledWaiter = tracker.AcquirePresenceGateAsync(a, cancelled.Token);
+            cancelled.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            {
+                using var unexpected = await cancelledWaiter;
+            });
+            Assert.False(queued.IsCompleted);
+        }
+
+        using (await queued) { }
+        // All prior references have been released; a fresh acquire must work.
+        using var again = await tracker.AcquirePresenceGateAsync(a, timeout.Token);
+    }
+
+    [Fact]
     public async Task Presence_FriendsReceiveFirstAndLastTransition_MultipleTabsAndReconnect()
     {
         await using var seed = await TestDatabase.CreateAsync();
@@ -206,9 +250,11 @@ public sealed partial class ChatHubSignalRTests
         await bConnection.StopAsync();
         await WaitForPresenceCountAsync(tracker, b, 0);
         // Acquiring the same gate waits for the disconnect publication to finish.
-        var gate = tracker.GetPresenceGate(b);
-        Assert.True(await gate.WaitAsync(TimeSpan.FromSeconds(10)));
-        gate.Release();
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+        using (await tracker.AcquirePresenceGateAsync(b, timeout.Token))
+        {
+            // The previous publication has finished; release before reconnecting B.
+        }
         await AssertNoPresenceAsync(events);
         using var http = PresenceHttpClient(factory, a);
         Assert.Empty(await ReadPresenceAsync(http));

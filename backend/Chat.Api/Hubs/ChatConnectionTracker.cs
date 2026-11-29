@@ -8,7 +8,7 @@ namespace chat_zalo.Hubs
 
     public interface IChatConnectionTracker
     {
-        SemaphoreSlim GetPresenceGate(Guid userId);
+        Task<IDisposable> AcquirePresenceGateAsync(Guid userId, CancellationToken cancellationToken = default);
         PresenceStatus? AddConnection(string connectionId, Guid userId);
         void AddSubscription(string connectionId, Guid userId, Guid conversationId);
         void RemoveSubscription(string connectionId, Guid conversationId);
@@ -27,13 +27,72 @@ namespace chat_zalo.Hubs
         private readonly Dictionary<Guid, HashSet<string>> _userConnections = new();
         private static readonly TimeSpan LastSeenRetention = TimeSpan.FromDays(30);
 
-        // Bounded set of async gates: serialize transitions AND their publication for a user.
-        // The short state lock below is never held across an await.
-        private readonly SemaphoreSlim[] _presenceGates = Enumerable.Range(0, 64)
-            .Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+        // Each user has an independent async gate. Count both holders and waiters
+        // so a gate cannot be removed while another operation still references it.
+        private sealed class PresenceGate
+        {
+            public SemaphoreSlim Semaphore { get; } = new(1, 1);
+            public int References { get; set; }
+        }
 
-        public SemaphoreSlim GetPresenceGate(Guid userId) =>
-            _presenceGates[(int)((uint)userId.GetHashCode() % (uint)_presenceGates.Length)];
+        private readonly object _presenceGateSync = new();
+        private readonly Dictionary<Guid, PresenceGate> _presenceGates = new();
+
+        public async Task<IDisposable> AcquirePresenceGateAsync(Guid userId,
+            CancellationToken cancellationToken = default)
+        {
+            PresenceGate gate;
+            lock (_presenceGateSync)
+            {
+                if (!_presenceGates.TryGetValue(userId, out var existing))
+                {
+                    existing = new PresenceGate();
+                    _presenceGates.Add(userId, existing);
+                }
+                gate = existing;
+                gate.References++;
+            }
+
+            try
+            {
+                await gate.Semaphore.WaitAsync(cancellationToken);
+            }
+            catch
+            {
+                ReleasePresenceGateReference(userId, gate);
+                throw;
+            }
+
+            return new PresenceGateLease(this, userId, gate);
+        }
+
+        private void ReleasePresenceGateReference(Guid userId, PresenceGate gate)
+        {
+            lock (_presenceGateSync)
+            {
+                if (--gate.References == 0)
+                {
+                    _presenceGates.Remove(userId);
+                    gate.Semaphore.Dispose();
+                }
+            }
+        }
+
+        private sealed class PresenceGateLease(ChatConnectionTracker owner, Guid userId,
+            PresenceGate gate) : IDisposable
+        {
+            private ChatConnectionTracker? _owner = owner;
+
+            public void Dispose()
+            {
+                // A lease may be disposed only once, even if Dispose is called again.
+                var currentOwner = Interlocked.Exchange(ref _owner, null);
+                if (currentOwner is null) return;
+
+                gate.Semaphore.Release();
+                currentOwner.ReleasePresenceGateReference(userId, gate);
+            }
+        }
 
         public PresenceStatus? AddConnection(string connectionId, Guid userId)
         {
