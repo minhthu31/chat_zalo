@@ -74,7 +74,6 @@
     }
     private Task SetBlock(bool value) => Change(async id => {
         if (value) await Blocks.BlockAsync(id); else await Blocks.UnblockAsync(id);
-        await Presence.RefreshAsync();
         notice = value ? "Đã chặn người dùng." : "Đã bỏ chặn người dùng.";
     });
     private async Task Change(Func<Guid, Task> operation) {
@@ -83,6 +82,7 @@
         busy = true; notice = null; error = null;
         try {
             await operation(userId);
+            await Presence.RefreshAsync();
             if (disposed || Peer.UserId != userId) return;
             await Reload(); await OnChanged.InvokeAsync();
         }
