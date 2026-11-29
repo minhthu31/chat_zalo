@@ -112,10 +112,80 @@ namespace chat_zalo.Hubs
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName);
         }
 
+        public override async Task OnConnectedAsync()
+        {
+            if (!TryGetAuthenticatedUserId(out var userId))
+            {
+                Context.Abort();
+                return;
+            }
+
+            await base.OnConnectedAsync();
+            var gate = _tracker.GetPresenceGate(userId);
+            await gate.WaitAsync();
+            try
+            {
+                var change = _tracker.AddConnection(Context.ConnectionId, userId);
+                if (change is not null)
+                    await PublishPresenceAsync(change);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
-            _tracker.RemoveConnection(Context.ConnectionId);
-            await base.OnDisconnectedAsync(exception);
+            try
+            {
+                if (TryGetAuthenticatedUserId(out var userId))
+                {
+                    var gate = _tracker.GetPresenceGate(userId);
+                    // ConnectionAborted is already cancelled here. Cleanup must still run.
+                    await gate.WaitAsync();
+                    try
+                    {
+                        var change = _tracker.RemoveConnection(Context.ConnectionId);
+                        if (change is not null)
+                            await PublishPresenceAsync(change);
+                    }
+                    finally
+                    {
+                        gate.Release();
+                    }
+                }
+            }
+            finally
+            {
+                await base.OnDisconnectedAsync(exception);
+            }
+        }
+
+        private bool TryGetAuthenticatedUserId(out Guid userId)
+        {
+            userId = Guid.Empty;
+            var principal = Context.User;
+            return principal is not null && principal.Identity?.IsAuthenticated == true &&
+                Guid.TryParse(principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                    ?? principal.FindFirst("sub")?.Value, out userId) && userId != Guid.Empty;
+        }
+
+        private async Task PublishPresenceAsync(PresenceStatus change)
+        {
+            try
+            {
+                var friends = await PresenceVisibility.GetFriendIdsAsync(_dbContext, change.UserId);
+                var recipients = _tracker.GetActiveConnectionsForUsers(friends);
+                if (recipients.Count > 0)
+                    await Clients.Clients(recipients.ToArray()).SendAsync("PresenceChanged", change);
+            }
+            catch (Exception ex)
+            {
+                // Presence is best-effort realtime; a failed notification must not break chat.
+                // The snapshot endpoint remains the source of truth for reconnect/resync.
+                _logger.LogError(ex, "Failed to publish presence for user {UserId}", change.UserId);
+            }
         }
     }
 }

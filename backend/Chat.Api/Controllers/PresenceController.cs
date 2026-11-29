@@ -1,10 +1,9 @@
 using System.Security.Claims;
 using Chat.Api.Filters;
 using Chat.Infrastructure.Data;
+using chat_zalo.Hubs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace Chat.Api.Controllers;
 
@@ -12,33 +11,26 @@ namespace Chat.Api.Controllers;
 [Authorize]
 [ValidateAntiforgeryJson]
 [Route("api/presence")]
-public sealed class PresenceController(ChatDbContext db, IMemoryCache cache) : ControllerBase
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public sealed class PresenceController(ChatDbContext db, IChatConnectionTracker tracker) : ControllerBase
 {
-    private static readonly TimeSpan OnlineWindow = TimeSpan.FromSeconds(22);
-
-    [HttpPost("heartbeat")]
-    public async Task<ActionResult<FriendPresence[]>> Heartbeat(CancellationToken cancellationToken)
+    [HttpGet]
+    public async Task<ActionResult<FriendPresence[]>> Get(CancellationToken cancellationToken)
     {
-        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+        if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"),
+                out var userId) || userId == Guid.Empty)
             return Unauthorized();
 
-        var now = DateTimeOffset.UtcNow;
-        cache.Set((typeof(PresenceController), userId), now, TimeSpan.FromDays(30));
-
-        var friends = await db.Friendships.AsNoTracking()
-            .Where(f => f.Status == "Accepted" && (f.UserLowId == userId || f.UserHighId == userId))
-            .Select(f => f.UserLowId == userId ? f.UserHighId : f.UserLowId)
-            .Where(friend => !db.UserBlocks.Any(b =>
-                (b.BlockerUserId == userId && b.BlockedUserId == friend) ||
-                (b.BlockerUserId == friend && b.BlockedUserId == userId)))
-            .ToArrayAsync(cancellationToken);
-
-        return friends.Select(friend =>
-        {
-            var lastSeen = cache.Get<DateTimeOffset?>((typeof(PresenceController), friend));
-            return new FriendPresence(friend, now - lastSeen < OnlineWindow, lastSeen);
-        }).ToArray();
+        var friends = await PresenceVisibility.GetFriendIdsAsync(db, userId, cancellationToken);
+        return tracker.GetPresence(friends).Select(status =>
+            new FriendPresence(status.UserId, status.IsOnline, status.LastSeenAt)).ToArray();
     }
+
+    // Keep the existing frontend contract. A heartbeat no longer changes presence:
+    // only the authenticated SignalR connection lifecycle determines online/offline.
+    [HttpPost("heartbeat")]
+    public Task<ActionResult<FriendPresence[]>> Heartbeat(CancellationToken cancellationToken) =>
+        Get(cancellationToken);
 
     public sealed record FriendPresence(Guid UserId, bool IsOnline, DateTimeOffset? LastSeenAt);
 }

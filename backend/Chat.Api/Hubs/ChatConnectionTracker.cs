@@ -1,55 +1,144 @@
-﻿using System.Collections.Concurrent;
+﻿using Chat.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace chat_zalo.Hubs
 {
+    public sealed record PresenceStatus(Guid UserId, bool IsOnline, DateTimeOffset? LastSeenAt);
+
     public interface IChatConnectionTracker
     {
+        SemaphoreSlim GetPresenceGate(Guid userId);
+        PresenceStatus? AddConnection(string connectionId, Guid userId);
         void AddSubscription(string connectionId, Guid userId, Guid conversationId);
         void RemoveSubscription(string connectionId, Guid conversationId);
-        void RemoveConnection(string connectionId);
+        PresenceStatus? RemoveConnection(string connectionId);
         IReadOnlyCollection<string> GetActiveConnectionsForConversation(Guid conversationId, IEnumerable<Guid> activeUserIds);
+        IReadOnlyCollection<string> GetActiveConnectionsForUsers(IEnumerable<Guid> userIds);
+        PresenceStatus[] GetPresence(IEnumerable<Guid> userIds);
     }
 
-    public class ChatConnectionTracker : IChatConnectionTracker
+    public class ChatConnectionTracker(IMemoryCache cache) : IChatConnectionTracker
     {
-        private readonly ConcurrentDictionary<string, (Guid UserId, ConcurrentDictionary<Guid, bool> Conversations)> _connections = new();
+        private sealed record Connection(Guid UserId, HashSet<Guid> Conversations);
+
+        private readonly object _sync = new();
+        private readonly Dictionary<string, Connection> _connections = new(StringComparer.Ordinal);
+        private readonly Dictionary<Guid, HashSet<string>> _userConnections = new();
+        private static readonly TimeSpan LastSeenRetention = TimeSpan.FromDays(30);
+
+        // Bounded set of async gates: serialize transitions AND their publication for a user.
+        // The short state lock below is never held across an await.
+        private readonly SemaphoreSlim[] _presenceGates = Enumerable.Range(0, 64)
+            .Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+        public SemaphoreSlim GetPresenceGate(Guid userId) =>
+            _presenceGates[(int)((uint)userId.GetHashCode() % (uint)_presenceGates.Length)];
+
+        public PresenceStatus? AddConnection(string connectionId, Guid userId)
+        {
+            lock (_sync)
+            {
+                if (_connections.ContainsKey(connectionId)) return null;
+
+                _connections.Add(connectionId, new Connection(userId, new HashSet<Guid>()));
+                if (!_userConnections.TryGetValue(userId, out var connections))
+                {
+                    connections = new HashSet<string>(StringComparer.Ordinal);
+                    _userConnections.Add(userId, connections);
+                }
+                connections.Add(connectionId);
+                if (connections.Count != 1) return null;
+
+                cache.Remove((typeof(ChatConnectionTracker), userId));
+                return new PresenceStatus(userId, true, null);
+            }
+        }
 
         public void AddSubscription(string connectionId, Guid userId, Guid conversationId)
         {
-            var entry = _connections.GetOrAdd(connectionId, id => (userId, new ConcurrentDictionary<Guid, bool>()));
-            entry.Conversations.TryAdd(conversationId, true);
+            lock (_sync)
+            {
+                // Only a live, authenticated connection may subscribe; never resurrect a closed one.
+                if (_connections.TryGetValue(connectionId, out var entry) && entry.UserId == userId)
+                    entry.Conversations.Add(conversationId);
+            }
         }
 
         public void RemoveSubscription(string connectionId, Guid conversationId)
         {
-            if (_connections.TryGetValue(connectionId, out var entry))
+            lock (_sync)
             {
-                entry.Conversations.TryRemove(conversationId, out _);
+                if (_connections.TryGetValue(connectionId, out var entry))
+                    entry.Conversations.Remove(conversationId);
             }
         }
 
-        public void RemoveConnection(string connectionId)
+        public PresenceStatus? RemoveConnection(string connectionId)
         {
-            _connections.TryRemove(connectionId, out _);
+            lock (_sync)
+            {
+                if (!_connections.Remove(connectionId, out var entry)) return null;
+
+                var connections = _userConnections[entry.UserId];
+                connections.Remove(connectionId);
+                if (connections.Count != 0) return null;
+
+                _userConnections.Remove(entry.UserId);
+                var now = DateTimeOffset.UtcNow;
+                cache.Set((typeof(ChatConnectionTracker), entry.UserId), now, LastSeenRetention);
+                return new PresenceStatus(entry.UserId, false, now);
+            }
         }
 
         public IReadOnlyCollection<string> GetActiveConnectionsForConversation(Guid conversationId, IEnumerable<Guid> activeUserIds)
         {
-            var activeUserSet = new HashSet<Guid>(activeUserIds);
-            var result = new List<string>();
-
-            foreach (var kvp in _connections)
+            var activeUsers = activeUserIds.ToHashSet();
+            lock (_sync)
             {
-                var userId = kvp.Value.UserId;
-                var conversations = kvp.Value.Conversations;
-
-                if (activeUserSet.Contains(userId) && conversations.ContainsKey(conversationId))
-                {
-                    result.Add(kvp.Key);
-                }
+                return _connections.Where(pair => activeUsers.Contains(pair.Value.UserId) &&
+                        pair.Value.Conversations.Contains(conversationId))
+                    .Select(pair => pair.Key).ToArray();
             }
-
-            return result;
         }
+
+        public IReadOnlyCollection<string> GetActiveConnectionsForUsers(IEnumerable<Guid> userIds)
+        {
+            lock (_sync)
+            {
+                var result = new List<string>();
+                foreach (var userId in userIds.Distinct())
+                {
+                    if (_userConnections.TryGetValue(userId, out var connections))
+                        result.AddRange(connections);
+                }
+                return result.ToArray();
+            }
+        }
+
+        public PresenceStatus[] GetPresence(IEnumerable<Guid> userIds)
+        {
+            lock (_sync)
+            {
+                return userIds.Distinct().Select(userId => _userConnections.ContainsKey(userId)
+                    ? new PresenceStatus(userId, true, null)
+                    : new PresenceStatus(userId, false,
+                        cache.TryGetValue<DateTimeOffset>((typeof(ChatConnectionTracker), userId), out var lastSeen)
+                            ? lastSeen : (DateTimeOffset?)null)).ToArray();
+            }
+        }
+    }
+
+    // One visibility rule for realtime events and the initial HTTP snapshot.
+    internal static class PresenceVisibility
+    {
+        public static Task<Guid[]> GetFriendIdsAsync(ChatDbContext db, Guid userId,
+            CancellationToken cancellationToken = default) => db.Friendships.AsNoTracking()
+            .Where(f => f.Status == "Accepted" && (f.UserLowId == userId || f.UserHighId == userId))
+            .Select(f => f.UserLowId == userId ? f.UserHighId : f.UserLowId)
+            .Where(friend => !db.UserBlocks.Any(b =>
+                (b.BlockerUserId == userId && b.BlockedUserId == friend) ||
+                (b.BlockerUserId == friend && b.BlockedUserId == userId)))
+            .Distinct().ToArrayAsync(cancellationToken);
     }
 }
