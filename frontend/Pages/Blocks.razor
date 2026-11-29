@@ -1,8 +1,10 @@
 ﻿@page "/blocks"
 @using global::Chat.Client.Services
+@using global::Chat.Client.State
 @using global::Chat.Client.Components.Auth
 @inject IBlockApiClient Api
 @inject IUserApiClient Users
+@inject PresenceState Presence
 @if (!Embedded) { <PageTitle>Người đã chặn · chat_zalo</PageTitle> }
 <div class="as-root"><div class="page">@if (!Embedded) { <UserBar /> }<section class="card">
 @if (!Embedded) { <h1>Người đã chặn</h1> }@if (!Embedded) { <button class="btn btn-sm" disabled="@busy" @onclick="Load">Tải lại</button> }
@@ -38,6 +40,7 @@ else if (users.Count == 0 && error is null) { <p>Chưa chặn người dùng nà
             if (user is null) { error = "Không tìm thấy tên đăng nhập này."; return; }
             await Api.BlockAsync(user.Id);
             username = "";
+            await Presence.RefreshAsync();
             await Load();
         }
         catch (ApiException ex) { error = ex.Message; }
@@ -53,7 +56,7 @@ else if (users.Count == 0 && error is null) { <p>Chưa chặn người dùng nà
     }
     private async Task Unblock(Guid id) {
         busy = true; error = null;
-        try { await Api.UnblockAsync(id); await Load(); }
+        try { await Api.UnblockAsync(id); await Presence.RefreshAsync(); await Load(); }
         catch (ApiException ex) { error = ex.Message; }
         finally { busy = false; }
     }

@@ -19,7 +19,7 @@
 @inject IBlockApiClient BlockApi
 @inject IJSRuntime JS
 @inject NotificationService Notifications
-@inject HttpClient Http
+@inject ChatHubClient SharedHub
 
 <PageTitle>Tin nhắn · chat_zalo</PageTitle>
 <link rel="stylesheet" href="css/chat.css" />
@@ -214,7 +214,7 @@
         session = new ChatSession(messagesApi, PageSize);
         attachmentCoordinator = new AttachmentCoordinator(session, AttachmentApi);
         receipts = new ReceiptCoordinator(session, ReceiptApi);
-        hub = new ChatHubClient(Http);
+        hub = SharedHub;
         hub.ConversationChanged += OnChanged;
         hub.Reconnected += OnReconnected;
         hub.ReceiptChanged += OnReceiptChanged;
@@ -252,7 +252,6 @@
             membersFor = null;
             friends.Clear();
             errors.Clear();
-            if (hub is not null) await hub.DisposeAsync();
             if (!disposed) StateHasChanged();
         });
     }
@@ -693,8 +692,17 @@
         discoveryLifetime.Cancel();
         session?.Reset();
         Auth.OnChange -= OnAuthChanged;
+        // ChatHubClient is shared with MainLayout; release this page's subscriptions,
+        // but do not dispose the application-wide SignalR connection here.
+        if (hub is not null)
+        {
+            hub.ConversationChanged -= OnChanged;
+            hub.Reconnected -= OnReconnected;
+            hub.ReceiptChanged -= OnReceiptChanged;
+            hub.StatusChanged -= OnConnectionChanged;
+            hub.SubscriptionFailed -= OnSubscriptionFailed;
+        }
         if (discoveryLoop is not null) await discoveryLoop;
-        if (hub is not null) await hub.DisposeAsync();
         if (notifyModule is not null)
         {
             try

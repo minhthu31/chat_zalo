@@ -1,9 +1,11 @@
 @using global::Chat.Client.Models
 @using global::Chat.Client.Components.Shared
 @using global::Chat.Client.Services
+@using global::Chat.Client.State
 @implements IDisposable
 @inject IFriendshipApiClient Friendships
 @inject IBlockApiClient Blocks
+@inject PresenceState Presence
 @inject IJSRuntime JS
 
 <aside class="conversation-details" aria-label="Thông tin hội thoại">
@@ -80,6 +82,7 @@
         busy = true; notice = null; error = null;
         try {
             await operation(userId);
+            await Presence.RefreshAsync();
             if (disposed || Peer.UserId != userId) return;
             await Reload(); await OnChanged.InvokeAsync();
         }
