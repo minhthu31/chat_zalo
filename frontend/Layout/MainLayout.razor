@@ -1,42 +1,103 @@
 @inherits LayoutComponentBase
 @using global::Chat.Client.State
-@implements IDisposable
+@using global::Chat.Client.Models
+@using global::Chat.Client.Services
+@implements IAsyncDisposable
 @inject AuthState Auth
 @inject PresenceState Presence
+@inject ChatHubClient Hub
 
 <main>
     @Body
 </main>
 
 @code {
-    private readonly PeriodicTimer _heartbeat = new(TimeSpan.FromSeconds(8));
+    // Retry only if the initial SignalR connection failed or automatic reconnect exhausted.
+    private readonly PeriodicTimer _reconnectRetryTimer = new(TimeSpan.FromSeconds(8));
+    private Task? _reconnectRetryTask;
 
     protected override void OnInitialized()
     {
         Auth.OnChange += OnAuthChanged;
+        Hub.PresenceChanged += OnPresenceChangedAsync;
+        Hub.Reconnected += OnHubReconnectedAsync;
         OnAuthChanged();
-        _ = RunHeartbeatAsync();
+        _reconnectRetryTask = RunReconnectRetryAsync();
     }
 
-    private void OnAuthChanged()
+    private void OnAuthChanged() => _ = InvokeAsync(HandleAuthChangedAsync);
+
+    private async Task HandleAuthChangedAsync()
     {
-        _ = InvokeAsync(async () =>
+        var viewer = Auth.CurrentUser?.Id;
+        if (!Presence.SetViewer(viewer)) return;
+
+        if (viewer is null)
         {
-            if (Presence.SetViewer(Auth.CurrentUser?.Id))
-                await Presence.RefreshAsync();
-        });
+            await Hub.StopAsync();
+            return;
+        }
+
+        try
+        {
+            await Hub.StartAsync();
+        }
+        catch
+        {
+            // Snapshot loading is independent from SignalR; the retry loop will restore realtime later.
+        }
+
+        await Presence.RefreshAsync();
     }
 
-    private async Task RunHeartbeatAsync()
+    // Backend sends only authorized friend transitions; apply them without another HTTP round-trip.
+    private Task OnPresenceChangedAsync(PresenceChangedDto change) => InvokeAsync(() =>
     {
-        while (await _heartbeat.WaitForNextTickAsync())
-            await InvokeAsync(Presence.RefreshAsync);
+        if (Auth.IsAuthenticated)
+            Presence.ApplyPresenceChanged(change);
+    });
+
+    // Events are not replayed while disconnected, so reconcile from the authoritative snapshot.
+    private Task OnHubReconnectedAsync() => InvokeAsync(Presence.RefreshAsync);
+
+    private async Task RunReconnectRetryAsync()
+    {
+        try
+        {
+            while (await _reconnectRetryTimer.WaitForNextTickAsync())
+            {
+                await InvokeAsync(async () =>
+                {
+                    if (!Auth.IsAuthenticated ||
+                        Hub.State != Microsoft.AspNetCore.SignalR.Client.HubConnectionState.Disconnected)
+                        return;
+
+                    try
+                    {
+                        await Hub.StartAsync();
+                        // StartAsync after a terminal disconnect is a fresh connection, not an automatic
+                        // Reconnected callback, so explicitly restore the snapshot here.
+                        await Presence.RefreshAsync();
+                    }
+                    catch
+                    {
+                        // Retry on the next timer tick; the HTTP snapshot was already loaded independently.
+                    }
+                });
+            }
+        }
+        catch (ObjectDisposedException) { }
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         Auth.OnChange -= OnAuthChanged;
-        _heartbeat.Dispose();
+        Hub.PresenceChanged -= OnPresenceChangedAsync;
+        Hub.Reconnected -= OnHubReconnectedAsync;
+        _reconnectRetryTimer.Dispose();
+        if (_reconnectRetryTask is not null)
+            await _reconnectRetryTask;
+        await Hub.StopAsync();
         Presence.SetViewer(null);
     }
 }

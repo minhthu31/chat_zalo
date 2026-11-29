@@ -12,6 +12,8 @@ public sealed class ChatHubClient(HttpClient http) : IAsyncDisposable
     public event Func<ConversationChanged, Task>? ConversationChanged;
     // Ai đó vừa đổi mốc đã nhận / đã xem (hợp đồng Sprint 3, mục 6)
     public event Func<MessageReceiptChanged, Task>? ReceiptChanged;
+    // Backend contract: PresenceStatus(UserId, IsOnline, LastSeenAt).
+    public event Func<PresenceChangedDto, Task>? PresenceChanged;
     public event Func<Task>? Reconnected;
     public event Func<HubConnectionState, Task>? StatusChanged;
     public event Func<Exception, Task>? SubscriptionFailed;
@@ -40,6 +42,11 @@ public sealed class ChatHubClient(HttpClient http) : IAsyncDisposable
                     if (!disposed && ReceiptChanged is { } handlers)
                         foreach (Func<MessageReceiptChanged, Task> handler in handlers.GetInvocationList()) await handler(change);
                 });
+                connection.On<PresenceChangedDto>("PresenceChanged", async change =>
+                {
+                    if (!disposed && PresenceChanged is { } handlers)
+                        foreach (Func<PresenceChangedDto, Task> handler in handlers.GetInvocationList()) await handler(change);
+                });
                 connection.Reconnecting += _ => NotifyAsync(HubConnectionState.Reconnecting);
                 connection.Closed += _ => NotifyAsync(HubConnectionState.Disconnected);
                 connection.Reconnected += async _ =>
@@ -65,6 +72,21 @@ public sealed class ChatHubClient(HttpClient http) : IAsyncDisposable
             await NotifyAsync(State);
         }
         catch { await NotifyAsync(State); throw; }
+        finally { gate.Release(); }
+    }
+
+    // Stop the shared connection on logout without disposing the scoped client; a later login can start it again.
+    public async Task StopAsync()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            if (disposed) return;
+            subscriptions.Clear();
+            if (connection is not null && State != HubConnectionState.Disconnected)
+                await connection.StopAsync();
+            await NotifyAsync(State);
+        }
         finally { gate.Release(); }
     }
 

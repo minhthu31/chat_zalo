@@ -36,6 +36,7 @@ builder.Services.AddScoped<IBlockApiClient, BlockApiClient>();
 builder.Services.AddScoped<IGroupApiClient, GroupApiClient>();
 builder.Services.AddScoped<AuthState>();
 builder.Services.AddScoped<PresenceState>();
+builder.Services.AddScoped<ChatHubClient>();
 builder.Services.AddScoped<ChatApiClient>();
 builder.Services.AddTransient<ChatRealtimeClient>();
 
