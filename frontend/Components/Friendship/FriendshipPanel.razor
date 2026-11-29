@@ -1,7 +1,9 @@
 @using global::Chat.Client.Components.Shared
 @using global::Chat.Client.Models
 @using global::Chat.Client.Services
+@using global::Chat.Client.State
 @inject IFriendshipApiClient FriendshipApi
+@inject PresenceState Presence
 
 @if (_loading)
 {
@@ -49,7 +51,7 @@ else
                     <button type="button"
                             class="btn btn-danger btn-sm"
                             disabled="@_busy"
-                            @onclick="() => RunAsync(() => FriendshipApi.RemoveAsync(friend.UserId))">
+                            @onclick="() => RunAsync(() => FriendshipApi.RemoveAsync(friend.UserId), refreshPresence: true)">
                         Hủy kết bạn
                     </button>
                 </span>
@@ -76,7 +78,7 @@ else
                     <button type="button"
                             class="btn btn-primary btn-sm"
                             disabled="@_busy"
-                            @onclick="() => RunAsync(() => FriendshipApi.AcceptAsync(request.UserId))">
+                            @onclick="() => RunAsync(() => FriendshipApi.AcceptAsync(request.UserId), refreshPresence: true)">
                         Chấp nhận
                     </button>
 
@@ -161,7 +163,7 @@ else
         await InvokeAsync(StateHasChanged);
     }
 
-    private async Task RunAsync(Func<Task> action)
+    private async Task RunAsync(Func<Task> action, bool refreshPresence = false)
     {
         if (_busy)
             return;
@@ -172,6 +174,9 @@ else
         try
         {
             await action();
+            if (refreshPresence)
+                await Presence.RefreshAsync();
+
             await ReloadAsync();
 
             // Cập nhật các nút ở trang tìm kiếm sau khi quan hệ thay đổi.

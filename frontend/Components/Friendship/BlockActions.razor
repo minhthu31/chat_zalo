@@ -1,5 +1,7 @@
 ﻿@using global::Chat.Client.Services
+@using global::Chat.Client.State
 @inject IBlockApiClient Blocks
+@inject PresenceState Presence
 <button class="btn btn-sm" type="button" disabled="@busy" @onclick="() => Change(true)">Chặn</button>
 <button class="btn btn-sm" type="button" disabled="@busy" @onclick="() => Change(false)">Bỏ chặn</button>
 @if (notice is not null) { <small role="status">@notice</small> }
@@ -15,6 +17,7 @@
         try {
             if (block) await Blocks.BlockAsync(UserId); else await Blocks.UnblockAsync(UserId);
             notice = block ? "Đã chặn người dùng." : "Đã bỏ chặn người dùng.";
+            await Presence.RefreshAsync();
             await OnChanged.InvokeAsync();
         }
         catch (ApiException ex) { notice = ex.StatusCode == 401 ? "Vui lòng đăng nhập lại." : ex.Message; }
