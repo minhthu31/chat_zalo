@@ -6,8 +6,6 @@ namespace Chat.Application.Services;
 
 public sealed class AuthService : IAuthService
 {
-    // Giới hạn kích thước đầu vào để tránh payload bất thường.
-    // do người phụ trách Program.cs/Identity quản lý.
     private const int MaxIdentifierLength = 256;
     private const int MaxUsernameLength = 100;
     private const int MaxEmailLength = 256;
@@ -26,7 +24,6 @@ public sealed class AuthService : IAuthService
         if (errors.Count > 0)
             throw AuthException.Validation(string.Join(" ", errors));
 
-        // DisplayName là cột bắt buộc trong DB; RegisterRequest không có trường này nên mặc định = username.
         var result = await _accounts.CreateAsync(request.Username!, request.Email!, request.Password!, request.Username!);
 
         return result.Status switch
@@ -38,6 +35,32 @@ public sealed class AuthService : IAuthService
                 throw new AuthException("EMAIL_ALREADY_EXISTS", "Email đã được sử dụng.", 409),
             AccountCreateStatus.InvalidInput =>
                 throw AuthException.Validation(result.Error ?? "Dữ liệu đăng ký không hợp lệ."),
+            _ => throw new AuthException("INTERNAL_ERROR", "Không thể tạo tài khoản.", 500)
+        };
+    }
+
+    public async Task<UserResponse> ProvisionAsync(RegisterRequest request)
+    {
+        var errors = ValidateRegister(request);
+        if (errors.Count > 0)
+            throw AuthException.Validation(string.Join(" ", errors));
+
+        var result = await _accounts.CreateAsync(
+            request.Username!,
+            request.Email!,
+            request.Password!,
+            request.Username!,
+            mustChangePassword: true);
+
+        return result.Status switch
+        {
+            AccountCreateStatus.Success when result.User is not null => result.User,
+            AccountCreateStatus.DuplicateUserName =>
+                throw new AuthException("USERNAME_ALREADY_EXISTS", "Tên đăng nhập đã được sử dụng.", 409),
+            AccountCreateStatus.DuplicateEmail =>
+                throw new AuthException("EMAIL_ALREADY_EXISTS", "Email đã được sử dụng.", 409),
+            AccountCreateStatus.InvalidInput =>
+                throw AuthException.Validation(result.Error ?? "Dữ liệu tạo tài khoản không hợp lệ."),
             _ => throw new AuthException("INTERNAL_ERROR", "Không thể tạo tài khoản.", 500)
         };
     }
@@ -64,7 +87,6 @@ public sealed class AuthService : IAuthService
         };
     }
 
-    // Cookie được xóa ở HTTP boundary (AuthController); service không phụ thuộc HttpContext.
     public Task LogoutAsync() => Task.CompletedTask;
 
     public async Task ChangePasswordAsync(Guid userId, ChangePasswordRequest request)
@@ -137,7 +159,6 @@ public sealed class AuthService : IAuthService
         if (!IsValidEmail(request.Email))
             errors.Add("Email không hợp lệ.");
 
-        // Chính sách độ mạnh mật khẩu do cấu hình Identity (Program.cs) quyết định.
         if (string.IsNullOrEmpty(request.Password) || request.Password.Length > MaxPasswordLength)
             errors.Add("Mật khẩu không được để trống và không vượt quá 256 ký tự.");
 
@@ -153,7 +174,6 @@ public sealed class AuthService : IAuthService
     }
 }
 
-/// <summary>Lỗi nghiệp vụ có mã thống nhất; AuthController chuyển thành JSON { code, message }.</summary>
 public sealed class AuthException : Exception
 {
     public string Code { get; }
@@ -196,13 +216,9 @@ public enum CredentialStatus
 
 public sealed record CredentialResult(CredentialStatus Status, UserResponse? User = null);
 
-/// <summary>
-/// Cổng tới kho tài khoản. Chat.Application không tham chiếu được ApplicationUser (nằm ở Infrastructure)
-/// nên AuthService làm việc qua interface này; bản cài đặt dùng ASP.NET Core Identity nằm trong AuthController.cs.
-/// </summary>
 public interface IAccountGateway
 {
-    Task<AccountCreateResult> CreateAsync(string userName, string email, string password, string displayName);
+    Task<AccountCreateResult> CreateAsync(string userName, string email, string password, string displayName, bool mustChangePassword = false);
 
     Task<CredentialResult> VerifyCredentialsAsync(string usernameOrEmail, string password);
 
