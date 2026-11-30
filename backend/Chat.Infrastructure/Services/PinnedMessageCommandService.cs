@@ -29,23 +29,97 @@ public sealed class PinnedMessageCommandService : IPinnedMessageCommandService
         Guid messageId,
         CancellationToken cancellationToken = default)
     {
-        await EnsureCanAccessMessageAsync(currentUserId, conversationId, messageId, cancellationToken);
+        var conversationKind = await EnsureAccessAndMessageAsync(
+            currentUserId,
+            conversationId,
+            messageId,
+            cancellationToken);
 
         var now = DateTimeOffset.UtcNow;
+        int rowsAffected;
 
         try
         {
-            await _db.Database.ExecuteSqlInterpolatedAsync(
-                $"""
-                INSERT INTO "PinnedMessages" ("ConversationId", "MessageId", "PinnedAt")
-                VALUES ({conversationId}, {messageId}, {now})
-                ON CONFLICT ("ConversationId", "MessageId") DO NOTHING
-                """,
-                cancellationToken);
+            if (conversationKind == "Group")
+            {
+                rowsAffected = await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"""
+                    INSERT INTO "PinnedMessages" ("ConversationId", "MessageId", "PinnedAt")
+                    SELECT {conversationId}, {messageId}, {now}
+                    WHERE EXISTS (
+                        SELECT 1
+                        FROM "ConversationMembers" cm
+                        INNER JOIN "GroupConversations" gc
+                            ON gc."ConversationId" = cm."ConversationId"
+                        INNER JOIN "Messages" m
+                            ON m."ConversationId" = cm."ConversationId"
+                           AND m."Id" = {messageId}
+                        WHERE cm."ConversationId" = {conversationId}
+                          AND cm."UserId" = {currentUserId}
+                          AND cm."LeftAt" IS NULL
+                          AND gc."DeletedAt" IS NULL
+                          AND m."Seq" >= cm."JoinedSeq"
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM "UserBlocks" ub
+                              WHERE (ub."BlockerUserId" = m."SenderUserId" AND ub."BlockedUserId" = {currentUserId})
+                                 OR (ub."BlockerUserId" = {currentUserId} AND ub."BlockedUserId" = m."SenderUserId")
+                          )
+                    )
+                    ON CONFLICT ("ConversationId", "MessageId") DO NOTHING
+                    """,
+                    cancellationToken);
+            }
+            else if (conversationKind == "Direct")
+            {
+                rowsAffected = await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"""
+                    INSERT INTO "PinnedMessages" ("ConversationId", "MessageId", "PinnedAt")
+                    SELECT {conversationId}, {messageId}, {now}
+                    WHERE EXISTS (
+                        SELECT 1
+                        FROM "ConversationMembers" cm
+                        INNER JOIN "DirectConversations" dc
+                            ON dc."ConversationId" = cm."ConversationId"
+                        INNER JOIN "Messages" m
+                            ON m."ConversationId" = cm."ConversationId"
+                           AND m."Id" = {messageId}
+                        WHERE cm."ConversationId" = {conversationId}
+                          AND cm."UserId" = {currentUserId}
+                          AND cm."LeftAt" IS NULL
+                          AND (dc."UserLowId" = {currentUserId} OR dc."UserHighId" = {currentUserId})
+                          AND m."Seq" >= cm."JoinedSeq"
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM "UserBlocks" ub
+                              WHERE ub."BlockerUserId" = CASE
+                                      WHEN dc."UserLowId" = {currentUserId} THEN dc."UserHighId"
+                                      ELSE dc."UserLowId"
+                                  END
+                                AND ub."BlockedUserId" = {currentUserId}
+                          )
+                    )
+                    ON CONFLICT ("ConversationId", "MessageId") DO NOTHING
+                    """,
+                    cancellationToken);
+            }
+            else
+            {
+                throw AccessDenied();
+            }
         }
         catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
         {
             throw MessageNotFound();
+        }
+
+        if (rowsAffected == 0)
+        {
+            await EnsureAccessAndMessageAsync(
+                currentUserId,
+                conversationId,
+                messageId,
+                cancellationToken);
         }
     }
 
@@ -55,14 +129,93 @@ public sealed class PinnedMessageCommandService : IPinnedMessageCommandService
         Guid messageId,
         CancellationToken cancellationToken = default)
     {
-        await EnsureCanAccessMessageAsync(currentUserId, conversationId, messageId, cancellationToken);
+        var conversationKind = await EnsureAccessAndMessageAsync(
+            currentUserId,
+            conversationId,
+            messageId,
+            cancellationToken);
 
-        await _db.PinnedMessages
-            .Where(p => p.ConversationId == conversationId && p.MessageId == messageId)
-            .ExecuteDeleteAsync(cancellationToken);
+        int rowsAffected;
+
+        if (conversationKind == "Group")
+        {
+            rowsAffected = await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                DELETE FROM "PinnedMessages"
+                WHERE "ConversationId" = {conversationId}
+                  AND "MessageId" = {messageId}
+                  AND EXISTS (
+                      SELECT 1
+                      FROM "ConversationMembers" cm
+                      INNER JOIN "GroupConversations" gc
+                          ON gc."ConversationId" = cm."ConversationId"
+                      INNER JOIN "Messages" m
+                          ON m."ConversationId" = cm."ConversationId"
+                         AND m."Id" = {messageId}
+                      WHERE cm."ConversationId" = {conversationId}
+                        AND cm."UserId" = {currentUserId}
+                        AND cm."LeftAt" IS NULL
+                        AND gc."DeletedAt" IS NULL
+                        AND m."Seq" >= cm."JoinedSeq"
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM "UserBlocks" ub
+                            WHERE (ub."BlockerUserId" = m."SenderUserId" AND ub."BlockedUserId" = {currentUserId})
+                               OR (ub."BlockerUserId" = {currentUserId} AND ub."BlockedUserId" = m."SenderUserId")
+                        )
+                  )
+                """,
+                cancellationToken);
+        }
+        else if (conversationKind == "Direct")
+        {
+            rowsAffected = await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                DELETE FROM "PinnedMessages"
+                WHERE "ConversationId" = {conversationId}
+                  AND "MessageId" = {messageId}
+                  AND EXISTS (
+                      SELECT 1
+                      FROM "ConversationMembers" cm
+                      INNER JOIN "DirectConversations" dc
+                          ON dc."ConversationId" = cm."ConversationId"
+                      INNER JOIN "Messages" m
+                          ON m."ConversationId" = cm."ConversationId"
+                         AND m."Id" = {messageId}
+                      WHERE cm."ConversationId" = {conversationId}
+                        AND cm."UserId" = {currentUserId}
+                        AND cm."LeftAt" IS NULL
+                        AND (dc."UserLowId" = {currentUserId} OR dc."UserHighId" = {currentUserId})
+                        AND m."Seq" >= cm."JoinedSeq"
+                        AND NOT EXISTS (
+                            SELECT 1
+                            FROM "UserBlocks" ub
+                            WHERE ub."BlockerUserId" = CASE
+                                    WHEN dc."UserLowId" = {currentUserId} THEN dc."UserHighId"
+                                    ELSE dc."UserLowId"
+                                END
+                              AND ub."BlockedUserId" = {currentUserId}
+                        )
+                  )
+                """,
+                cancellationToken);
+        }
+        else
+        {
+            throw AccessDenied();
+        }
+
+        if (rowsAffected == 0)
+        {
+            await EnsureAccessAndMessageAsync(
+                currentUserId,
+                conversationId,
+                messageId,
+                cancellationToken);
+        }
     }
 
-    private async Task EnsureCanAccessMessageAsync(
+    private async Task<string> EnsureAccessAndMessageAsync(
         Guid currentUserId,
         Guid conversationId,
         Guid messageId,
@@ -177,6 +330,8 @@ public sealed class PinnedMessageCommandService : IPinnedMessageCommandService
                 throw MessageNotFound();
             }
         }
+
+        return conversation.Kind;
     }
 
     private static PinnedMessageServiceException AccessDenied() =>

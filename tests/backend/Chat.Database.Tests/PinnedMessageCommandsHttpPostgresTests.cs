@@ -417,4 +417,107 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
         await Error(await b.Pin(directId, msgId), HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
         await Error(await b.Unpin(directId, msgId), HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
     }
+
+    [Fact]
+    public async Task GroupRace_MemberRemovedOrGroupDisbandedDuringPinOrUnpin_Never500_AndMatchesDatabaseState()
+    {
+        using var factory = new Factory();
+        factory.UseKestrel(options => options.Listen(IPAddress.Loopback, 0));
+
+        using var admin = new Session(factory);
+        using var member1 = new Session(factory);
+        using var member2 = new Session(factory);
+        using var member3 = new Session(factory);
+
+        await admin.Register();
+        var member1Id = await member1.Register();
+        var member2Id = await member2.Register();
+        var member3Id = await member3.Register();
+
+        await admin.BeFriendWith(member1, member1Id);
+        await admin.BeFriendWith(member2, member2Id);
+        await admin.BeFriendWith(member3, member3Id);
+
+        var createGroup = await admin.Send(HttpMethod.Post, "/api/conversations/groups", new
+        {
+            name = "Race Pin Group",
+            memberIds = new[] { member1Id, member2Id, member3Id }
+        });
+        Assert.Equal(HttpStatusCode.Created, createGroup.StatusCode);
+        var groupId = (await Json(createGroup)).GetProperty("id").GetGuid();
+
+        var msgForRemovePin = await admin.SendMessage(groupId, "Race pin while removing member");
+        var msgForRemoveUnpin = await admin.SendMessage(groupId, "Race unpin while removing member");
+        var msgForDisbandUnpin = await admin.SendMessage(groupId, "Race unpin while disbanding group");
+
+        // Ghim sẵn msgForRemoveUnpin và msgForDisbandUnpin trước khi chạy race
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.Pin(groupId, msgForRemoveUnpin)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.Pin(groupId, msgForDisbandUnpin)).StatusCode);
+
+        // 1. Race giữa Admin xóa member1 với PUT pin của member1
+        var removeMember1Task = admin.Send(HttpMethod.Delete, $"/api/conversations/{groupId}/members/{member1Id}");
+        var member1PinTask = member1.Pin(groupId, msgForRemovePin);
+        var pair1 = await Task.WhenAll(removeMember1Task, member1PinTask);
+
+        Assert.Equal(HttpStatusCode.NoContent, pair1[0].StatusCode);
+        Assert.True(
+            pair1[1].StatusCode is HttpStatusCode.NoContent or HttpStatusCode.Forbidden,
+            $"Unexpected status {(int)pair1[1].StatusCode}");
+
+        if (pair1[1].StatusCode == HttpStatusCode.Forbidden)
+        {
+            await Error(pair1[1], HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
+            var exists = await db.PinnedMessages.AnyAsync(p => p.ConversationId == groupId && p.MessageId == msgForRemovePin);
+            Assert.Equal(pair1[1].StatusCode == HttpStatusCode.NoContent, exists);
+        }
+
+        // 2. Race giữa Admin xóa member2 với DELETE unpin của member2
+        var removeMember2Task = admin.Send(HttpMethod.Delete, $"/api/conversations/{groupId}/members/{member2Id}");
+        var member2UnpinTask = member2.Unpin(groupId, msgForRemoveUnpin);
+        var pair2 = await Task.WhenAll(removeMember2Task, member2UnpinTask);
+
+        Assert.Equal(HttpStatusCode.NoContent, pair2[0].StatusCode);
+        Assert.True(
+            pair2[1].StatusCode is HttpStatusCode.NoContent or HttpStatusCode.Forbidden,
+            $"Unexpected status {(int)pair2[1].StatusCode}");
+
+        if (pair2[1].StatusCode == HttpStatusCode.Forbidden)
+        {
+            await Error(pair2[1], HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
+            var stillPinned = await db.PinnedMessages.AnyAsync(p => p.ConversationId == groupId && p.MessageId == msgForRemoveUnpin);
+            Assert.Equal(pair2[1].StatusCode == HttpStatusCode.Forbidden, stillPinned);
+        }
+
+        // 3. Race giữa Admin giải tán nhóm với DELETE unpin của member3
+        var disbandTask = admin.Send(HttpMethod.Delete, $"/api/conversations/{groupId}");
+        var member3UnpinTask = member3.Unpin(groupId, msgForDisbandUnpin);
+        var pair3 = await Task.WhenAll(disbandTask, member3UnpinTask);
+
+        Assert.Equal(HttpStatusCode.NoContent, pair3[0].StatusCode);
+        Assert.True(
+            pair3[1].StatusCode is HttpStatusCode.NoContent or HttpStatusCode.Forbidden,
+            $"Unexpected status {(int)pair3[1].StatusCode}");
+
+        if (pair3[1].StatusCode == HttpStatusCode.Forbidden)
+        {
+            await Error(pair3[1], HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
+        }
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
+            var stillPinned = await db.PinnedMessages.AnyAsync(p => p.ConversationId == groupId && p.MessageId == msgForDisbandUnpin);
+            Assert.Equal(pair3[1].StatusCode == HttpStatusCode.Forbidden, stillPinned);
+        }
+    }
 }
