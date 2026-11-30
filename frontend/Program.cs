@@ -45,6 +45,7 @@ builder.Services.AddScoped<IProfileApiClient, ProfileApiClient>();
 builder.Services.AddScoped<ProfileCache>();
 builder.Services.AddScoped<IAttachmentApiClient, AttachmentApiClient>();
 builder.Services.AddScoped<IConversationSettingsApiClient, ConversationSettingsApiClient>();
+builder.Services.AddScoped<PinsApiClient>();
 builder.Services.AddScoped<NotificationService>();
 builder.Services.AddScoped<IMessageReceiptApiClient, MessageReceiptApiClient>();
 

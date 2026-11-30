@@ -1,0 +1,20 @@
+@using global::Chat.Client.Models
+@if (Items.Count > 0)
+{
+    <section class="pinned-bar" aria-label="Tin đã ghim">
+        <div class="pinned-title">📌 Tin đã ghim (@Items.Count)</div>
+        @foreach (var pin in Items)
+        {
+            <div class="pinned-item" @key="pin.MessageId">
+                <span class="pinned-text" title="@pin.PreviewText">@pin.PreviewText</span>
+                <button type="button" class="btn btn-sm pinned-unpin" aria-label="Bỏ ghim" title="Bỏ ghim"
+                        disabled="@Busy" @onclick="() => OnUnpin.InvokeAsync(pin.MessageId)">Bỏ ghim</button>
+            </div>
+        }
+    </section>
+}
+@code {
+    [Parameter] public IReadOnlyList<PinnedMessageDto> Items { get; set; } = [];
+    [Parameter] public bool Busy { get; set; }
+    [Parameter] public EventCallback<Guid> OnUnpin { get; set; }
+}

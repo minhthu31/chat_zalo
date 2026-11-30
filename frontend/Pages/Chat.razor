@@ -17,6 +17,7 @@
 @inject IAttachmentApiClient AttachmentApi
 @inject IMessageReceiptApiClient ReceiptApi
 @inject IBlockApiClient BlockApi
+@inject PinsApiClient PinsApi
 @inject IJSRuntime JS
 @inject NotificationService Notifications
 @inject ChatHubClient SharedHub
@@ -104,6 +105,8 @@
                             </div>
                         </details>
                     </div>
+                    <PinnedMessagesBar Items="pins" Busy="pinBusy" OnUnpin="TogglePinAsync" />
+                    @if (pinError is not null) { <p class="alert alert-error" role="alert">@pinError</p> }
                     @if (active.Loading) { <p class="chat-loading" role="status">Đang tải tin nhắn…</p> }
                     @if (active.HasOlder)
                     {
@@ -115,6 +118,7 @@
                                  StatusFor="@(m => receipts?.StatusFor(id, m, Auth.CurrentUser!.Id, IsGroup(id), blockedByMe))"
                                  ConversationId="id" HasOlder="active.HasOlder" Loading="active.Loading" OnLoadOlder="LoadOlderAsync"
                                  OnSeen="@(ids => OnMessagesSeenAsync(id, ids))"
+                                 PinnedIds="pinnedIds" OnTogglePin="TogglePinAsync" PinBusy="pinBusy"
                                  UnknownSenderLabel="@(IsGroup(id) ? "Thành viên đã rời nhóm" : "Đối phương")" />
                     @if (errors.TryGetValue(id, out var sendError)) { <p class="alert alert-error" role="alert">@sendError</p> }
                     @if (sendPermissions.TryGetValue(id, out var canSend) && !canSend) { <p class="muted">Bạn cần đang là bạn bè và bỏ chặn để gửi tin nhắn.</p> }
@@ -460,6 +464,7 @@
             await Notifications.RefreshAsync(id);
             // Hợp đồng: kết nối lại thì Join lại -> đồng bộ tin (xong ở trên) -> tải lại mốc đã nhận/đã xem và cài đặt thông báo
             if (receipts is not null) await receipts.LoadAsync(id, IsGroup(id), Auth.CurrentUser!.Id);
+            await LoadPinsAsync(id);
         }
         await LoadBlockedAsync();
         if (!disposed) StateHasChanged();
@@ -613,7 +618,73 @@
         await RunAsync(id, () => IsGroup(id) ? owner.RefreshVisibleAsync(id) : owner.SyncAsync(id));
         await EnsureMembersAsync(id);
         if (receipts is not null) await receipts.LoadAsync(id, IsGroup(id), Auth.CurrentUser!.Id); // mốc đã nhận/đã xem của những người trong hội thoại
+        await LoadPinsAsync(id);
     }
+
+    // ----- Ghim tin nhắn -----
+    private List<PinnedMessageDto> pins = [];
+    private HashSet<Guid> pinnedIds = [];
+    private string? pinError;
+    private bool pinBusy;
+    private int pinRequest;   // số thứ tự lần tải gần nhất: kết quả của lần tải cũ (đã chuyển hội thoại) bị bỏ
+
+    private async Task LoadPinsAsync(Guid id, bool clear = true)
+    {
+        var request = ++pinRequest;
+        // Mở/chuyển hội thoại: xoá ngay dữ liệu của hội thoại trước để không hiện nhầm khi chờ API
+        if (clear)
+        {
+            pins = [];
+            pinnedIds = [];
+            pinError = null;
+            if (!disposed) StateHasChanged();
+        }
+        try
+        {
+            var result = await PinsApi.GetAsync(id);
+            if (disposed || request != pinRequest || session?.State.SelectedId != id) return;
+            pins = result;
+            pinnedIds = result.Select(p => p.MessageId).ToHashSet();
+        }
+        catch (Exception ex)
+        {
+            if (disposed || request != pinRequest || session?.State.SelectedId != id) return;
+            pinError = DescribePin(ex);
+        }
+        if (!disposed) StateHasChanged();
+    }
+
+    private async Task TogglePinAsync(Guid messageId)
+    {
+        if (disposed || pinBusy || session?.State.SelectedId is not Guid id) return;
+        var wasPinned = pinnedIds.Contains(messageId);
+        pinBusy = true;
+        pinError = null;
+        try
+        {
+            if (wasPinned) await PinsApi.UnpinAsync(id, messageId);
+            else await PinsApi.PinAsync(id, messageId);
+            // 204: tải lại danh sách ghim của hội thoại này (nếu người dùng đã chuyển đi thì kết quả của hội thoại mới thắng)
+            if (session?.State.SelectedId == id) await LoadPinsAsync(id, clear: false);
+        }
+        catch (Exception ex)
+        {
+            if (!disposed && session?.State.SelectedId == id) pinError = DescribePin(ex);
+        }
+        finally
+        {
+            pinBusy = false;
+            if (!disposed) StateHasChanged();
+        }
+    }
+
+    private static string DescribePin(Exception ex) => ex switch
+    {
+        ApiException { Code: "CONVERSATION_ACCESS_DENIED" } => "Bạn không có quyền ghim hoặc bỏ ghim trong hội thoại này.",
+        ApiException { StatusCode: 403 } => "Bạn không có quyền ghim hoặc bỏ ghim tin này.",
+        ApiException { StatusCode: 404 } => "Tin nhắn hoặc hội thoại không còn tồn tại.",
+        _ => Describe(ex)
+    };
 
     private Task LoadOlderAsync()
     {
