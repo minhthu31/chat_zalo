@@ -276,31 +276,43 @@ public sealed class AuthChangePasswordApiTests
     }
 
     [Fact]
-    public async Task ProvisionedAccount_MustChangePassword_BlocksChatUntilChangedAndRelogin()
+    public async Task Register_MustChangePassword_BlocksChat_RejectsSamePassword_AndUnlocksAfterChange()
     {
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
         var id = Guid.NewGuid();
-        var username = $"provisioned_{id:N}";
+        var username = $"registered_{id:N}";
         var email = $"{username}@example.test";
 
-        // 1. Tạo tài khoản thuộc diện cấp mật khẩu tạm -> MustChangePassword = true
+        // 1. Gọi ẩn danh /api/auth/provision bị từ chối (chỉ Admin được phép)
         await GetCsrfAsync(client);
-        using (var provisionResponse = await client.PostAsJsonAsync("/api/auth/provision", new
+        using (var anonProvision = await client.PostAsJsonAsync("/api/auth/provision", new
+        {
+            username = $"provision_{id:N}",
+            email = $"provision_{id:N}@example.test",
+            password = InitialPassword
+        }))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, anonProvision.StatusCode);
+        }
+
+        // 2. Đăng ký qua /api/auth/register -> MustChangePassword = true
+        await GetCsrfAsync(client);
+        using (var registerResponse = await client.PostAsJsonAsync("/api/auth/register", new
         {
             username,
             email,
             password = InitialPassword
         }))
         {
-            Assert.Equal(HttpStatusCode.Created, provisionResponse.StatusCode);
-            var created = await provisionResponse.Content.ReadFromJsonAsync<UserBody>();
+            Assert.Equal(HttpStatusCode.Created, registerResponse.StatusCode);
+            var created = await registerResponse.Content.ReadFromJsonAsync<UserBody>();
             Assert.NotNull(created);
             Assert.True(created!.MustChangePassword);
         }
 
-        // 2. Đăng nhập nhận cờ true và bị chặn vào chat (403 PASSWORD_CHANGE_REQUIRED)
+        // 3. Đăng nhập nhận cờ true và bị chặn vào chat (403 PASSWORD_CHANGE_REQUIRED)
         using (var loginResponse = await LoginAsync(client, username, InitialPassword))
         {
             Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
@@ -315,25 +327,17 @@ public sealed class AuthChangePasswordApiTests
             Assert.Equal("PASSWORD_CHANGE_REQUIRED", error!.Code);
         }
 
-        // 3. Đổi mật khẩu thất bại (sai mật khẩu cũ hoặc mật khẩu mới yếu) -> cờ vẫn bật
+        // 4. Nhập lại chính mật khẩu tạm vào cả hai ô -> trả 400 VALIDATION_ERROR và chat vẫn bị chặn
         await GetCsrfAsync(client);
-        using (var wrongCurrentResponse = await client.PostAsJsonAsync("/api/auth/change-password", new
-        {
-            currentPassword = "Wrong_Pass@2026",
-            newPassword = NewPassword
-        }))
-        {
-            Assert.Equal(HttpStatusCode.BadRequest, wrongCurrentResponse.StatusCode);
-        }
-
-        await GetCsrfAsync(client);
-        using (var weakNewResponse = await client.PostAsJsonAsync("/api/auth/change-password", new
+        using (var samePasswordResponse = await client.PostAsJsonAsync("/api/auth/change-password", new
         {
             currentPassword = InitialPassword,
-            newPassword = "weak"
+            newPassword = InitialPassword
         }))
         {
-            Assert.Equal(HttpStatusCode.BadRequest, weakNewResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, samePasswordResponse.StatusCode);
+            var error = await samePasswordResponse.Content.ReadFromJsonAsync<ErrorBody>();
+            Assert.Equal("VALIDATION_ERROR", error!.Code);
         }
 
         using (var stillMeResponse = await client.GetAsync("/api/auth/me"))
@@ -347,7 +351,7 @@ public sealed class AuthChangePasswordApiTests
             Assert.Equal(HttpStatusCode.Forbidden, stillBlockedChat.StatusCode);
         }
 
-        // 4. Đổi mật khẩu thành công -> đăng nhập bằng mật khẩu mới -> cờ false và vào chat được
+        // 5. Đổi sang mật khẩu mới khác mật khẩu cũ -> đăng nhập lại -> cờ false và vào chat được
         await GetCsrfAsync(client);
         using (var changeSuccess = await client.PostAsJsonAsync("/api/auth/change-password", new
         {

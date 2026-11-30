@@ -24,7 +24,12 @@ public sealed class AuthService : IAuthService
         if (errors.Count > 0)
             throw AuthException.Validation(string.Join(" ", errors));
 
-        var result = await _accounts.CreateAsync(request.Username!, request.Email!, request.Password!, request.Username!);
+        var result = await _accounts.CreateAsync(
+            request.Username!,
+            request.Email!,
+            request.Password!,
+            request.Username!,
+            mustChangePassword: true);
 
         return result.Status switch
         {
@@ -139,6 +144,13 @@ public sealed class AuthService : IAuthService
         if (string.IsNullOrEmpty(request.NewPassword)
             || request.NewPassword.Length > MaxPasswordLength)
             errors.Add("Mật khẩu mới không được để trống và không vượt quá 256 ký tự.");
+
+        if (!string.IsNullOrEmpty(request.CurrentPassword)
+            && !string.IsNullOrEmpty(request.NewPassword)
+            && string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal))
+        {
+            errors.Add("Mật khẩu mới không được trùng với mật khẩu hiện tại.");
+        }
 
         return errors;
     }
