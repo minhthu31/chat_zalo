@@ -1,19 +1,16 @@
-﻿using System.Net;
+﻿using System.Data.Common;
+using System.Net;
 using System.Net.Http.Json;
-using System.Data.Common;
-using Chat.Infrastructure.Identity;
 using Chat.Infrastructure.Data;
+using Chat.Infrastructure.Identity;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.Configuration;
-using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.Extensions.Options;
-using System.Security.Claims;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Chat.Users.Tests;
@@ -25,6 +22,7 @@ public sealed class AuthChangePasswordApiTests
 
     private sealed record CsrfBody(string Token);
     private sealed record ErrorBody(string Code, string Message);
+    private sealed record UserBody(Guid Id, string Username, string DisplayName, bool MustChangePassword);
 
     private static WebApplicationFactory<Program> CreateFactory()
     {
@@ -33,9 +31,6 @@ public sealed class AuthChangePasswordApiTests
             throw new InvalidOperationException(
                 "Set CHAT_TEST_CONNECTION_STRING to the dedicated chat_zalo_test PostgreSQL database with migrations applied.");
 
-        // Fail closed: this fixture creates users and changes passwords, so it must never
-        // run against a development or production database. Keep this allowlist aligned
-        // with the dedicated database used by the repository's CI workflow.
         var parsedConnectionString = new DbConnectionStringBuilder
         {
             ConnectionString = connectionString
@@ -49,8 +44,6 @@ public sealed class AuthChangePasswordApiTests
 
         var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
         {
-            // Keep both supported keys aligned. Program.cs currently prefers DefaultConnection,
-            // while appsettings.json in this repository defines ChatDb.
             builder.ConfigureAppConfiguration((_, configuration) =>
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -58,15 +51,10 @@ public sealed class AuthChangePasswordApiTests
                     ["ConnectionStrings:ChatDb"] = connectionString
                 }));
 
-            // Override the DbContext options after the application's registrations. This makes
-            // the test database target explicit instead of relying only on configuration-key
-            // precedence inside Program.cs.
             builder.ConfigureTestServices(services =>
                 services.AddDbContext<ChatDbContext>(options => options.UseNpgsql(connectionString)));
         });
 
-        // Verify the connection string on the actual DbContext used by UserManager/Identity,
-        // not merely IConfiguration. This prevents integration tests from touching chat_zalo.
         try
         {
             using var scope = factory.Services.CreateScope();
@@ -104,9 +92,6 @@ public sealed class AuthChangePasswordApiTests
     {
         using var scope = factory.Services.CreateScope();
 
-        // The integration-test database is explicitly allowlisted in CreateFactory().
-        // Apply the application's existing migrations there before Identity creates a user.
-        // This prepares test infrastructure only; it does not add or modify migrations.
         var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
         await db.Database.MigrateAsync();
 
@@ -256,7 +241,6 @@ public sealed class AuthChangePasswordApiTests
         await LoginSuccessfullyAsync(currentDevice, user.UserName!, InitialPassword);
         await LoginSuccessfullyAsync(otherDevice, user.UserName!, InitialPassword);
 
-        // Both clients now hold independently issued, real Identity cookies for the same user.
         Assert.Equal(HttpStatusCode.OK, (await currentDevice.GetAsync("/api/auth/me")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await otherDevice.GetAsync("/api/auth/me")).StatusCode);
 
@@ -291,4 +275,100 @@ public sealed class AuthChangePasswordApiTests
             Assert.Equal(HttpStatusCode.Unauthorized, oldPasswordLogin.StatusCode);
     }
 
+    [Fact]
+    public async Task ProvisionedAccount_MustChangePassword_BlocksChatUntilChangedAndRelogin()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+
+        var id = Guid.NewGuid();
+        var username = $"provisioned_{id:N}";
+        var email = $"{username}@example.test";
+
+        // 1. Tạo tài khoản thuộc diện cấp mật khẩu tạm -> MustChangePassword = true
+        await GetCsrfAsync(client);
+        using (var provisionResponse = await client.PostAsJsonAsync("/api/auth/provision", new
+        {
+            username,
+            email,
+            password = InitialPassword
+        }))
+        {
+            Assert.Equal(HttpStatusCode.Created, provisionResponse.StatusCode);
+            var created = await provisionResponse.Content.ReadFromJsonAsync<UserBody>();
+            Assert.NotNull(created);
+            Assert.True(created!.MustChangePassword);
+        }
+
+        // 2. Đăng nhập nhận cờ true và bị chặn vào chat (403 PASSWORD_CHANGE_REQUIRED)
+        using (var loginResponse = await LoginAsync(client, username, InitialPassword))
+        {
+            Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
+            var loginBody = await loginResponse.Content.ReadFromJsonAsync<UserBody>();
+            Assert.True(loginBody!.MustChangePassword);
+        }
+
+        using (var blockedChatResponse = await client.GetAsync("/api/conversations"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, blockedChatResponse.StatusCode);
+            var error = await blockedChatResponse.Content.ReadFromJsonAsync<ErrorBody>();
+            Assert.Equal("PASSWORD_CHANGE_REQUIRED", error!.Code);
+        }
+
+        // 3. Đổi mật khẩu thất bại (sai mật khẩu cũ hoặc mật khẩu mới yếu) -> cờ vẫn bật
+        await GetCsrfAsync(client);
+        using (var wrongCurrentResponse = await client.PostAsJsonAsync("/api/auth/change-password", new
+        {
+            currentPassword = "Wrong_Pass@2026",
+            newPassword = NewPassword
+        }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, wrongCurrentResponse.StatusCode);
+        }
+
+        await GetCsrfAsync(client);
+        using (var weakNewResponse = await client.PostAsJsonAsync("/api/auth/change-password", new
+        {
+            currentPassword = InitialPassword,
+            newPassword = "weak"
+        }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, weakNewResponse.StatusCode);
+        }
+
+        using (var stillMeResponse = await client.GetAsync("/api/auth/me"))
+        {
+            var stillMeBody = await stillMeResponse.Content.ReadFromJsonAsync<UserBody>();
+            Assert.True(stillMeBody!.MustChangePassword);
+        }
+
+        using (var stillBlockedChat = await client.GetAsync("/api/conversations"))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, stillBlockedChat.StatusCode);
+        }
+
+        // 4. Đổi mật khẩu thành công -> đăng nhập bằng mật khẩu mới -> cờ false và vào chat được
+        await GetCsrfAsync(client);
+        using (var changeSuccess = await client.PostAsJsonAsync("/api/auth/change-password", new
+        {
+            currentPassword = InitialPassword,
+            newPassword = NewPassword
+        }))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, changeSuccess.StatusCode);
+        }
+
+        using var reloginClient = factory.CreateClient();
+        using (var reloginResponse = await LoginAsync(reloginClient, username, NewPassword))
+        {
+            Assert.Equal(HttpStatusCode.OK, reloginResponse.StatusCode);
+            var reloginBody = await reloginResponse.Content.ReadFromJsonAsync<UserBody>();
+            Assert.False(reloginBody!.MustChangePassword);
+        }
+
+        using (var allowedChatResponse = await reloginClient.GetAsync("/api/conversations"))
+        {
+            Assert.NotEqual(HttpStatusCode.Forbidden, allowedChatResponse.StatusCode);
+        }
+    }
 }
