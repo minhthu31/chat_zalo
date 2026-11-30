@@ -281,6 +281,12 @@ public sealed class AuthChangePasswordApiTests
         using var factory = CreateFactory();
         using var client = factory.CreateClient();
 
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
+            await db.Database.MigrateAsync();
+        }
+
         var id = Guid.NewGuid();
         var username = $"registered_{id:N}";
         var email = $"{username}@example.test";
@@ -324,6 +330,13 @@ public sealed class AuthChangePasswordApiTests
         {
             Assert.Equal(HttpStatusCode.Forbidden, blockedChatResponse.StatusCode);
             var error = await blockedChatResponse.Content.ReadFromJsonAsync<ErrorBody>();
+            Assert.Equal("PASSWORD_CHANGE_REQUIRED", error!.Code);
+        }
+
+        using (var blockedHub = await client.PostAsync("/hubs/chat/negotiate?negotiateVersion=1", null))
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, blockedHub.StatusCode);
+            var error = await blockedHub.Content.ReadFromJsonAsync<ErrorBody>();
             Assert.Equal("PASSWORD_CHANGE_REQUIRED", error!.Code);
         }
 
@@ -372,7 +385,10 @@ public sealed class AuthChangePasswordApiTests
 
         using (var allowedChatResponse = await reloginClient.GetAsync("/api/conversations"))
         {
-            Assert.NotEqual(HttpStatusCode.Forbidden, allowedChatResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, allowedChatResponse.StatusCode);
         }
+
+        using var allowedHub = await reloginClient.PostAsync("/hubs/chat/negotiate?negotiateVersion=1", null);
+        Assert.Equal(HttpStatusCode.OK, allowedHub.StatusCode);
     }
 }
