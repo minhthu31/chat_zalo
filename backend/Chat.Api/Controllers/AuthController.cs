@@ -141,7 +141,8 @@ public sealed class AuthController : ControllerBase
         {
             Id = appUser.Id,
             Username = appUser.UserName ?? string.Empty,
-            DisplayName = appUser.DisplayName
+            DisplayName = appUser.DisplayName,
+            MustChangePassword = appUser.MustChangePassword
         });
     }
 
@@ -182,6 +183,7 @@ internal sealed class IdentityAccountGateway : IAccountGateway
             UserName = userName,
             Email = email,
             DisplayName = displayName,
+            MustChangePassword = false,
             CreatedAt = DateTimeOffset.UtcNow
         };
 
@@ -262,15 +264,19 @@ internal sealed class IdentityAccountGateway : IAccountGateway
             {
                 return new ChangePasswordResult(ChangePasswordStatus.InvalidCurrentPassword);
             }
-
-            return new ChangePasswordResult(
-                ChangePasswordStatus.InvalidInput,
-                string.Join(" ", result.Errors.Select(error => error.Description)));
+        }
+if (user.MustChangePassword)
+        {
+            user.MustChangePassword = false;
+            var updateResult = await _users.UpdateAsync(user);
+            if (!updateResult.Succeeded)
+            {
+                return new ChangePasswordResult(
+                    ChangePasswordStatus.InvalidInput,
+                    string.Join(" ", updateResult.Errors.Select(error => error.Description)));
+            }
         }
 
-        // UserManager.ChangePasswordAsync updates the Security Stamp.
-        // The controller signs out the current cookie; other cookies carrying
-        // the previous stamp are rejected by SecurityStampValidator.
         return new ChangePasswordResult(ChangePasswordStatus.Success);
     }
 
@@ -278,6 +284,7 @@ internal sealed class IdentityAccountGateway : IAccountGateway
     {
         Id = user.Id,
         Username = user.UserName ?? string.Empty,
-        DisplayName = user.DisplayName
+        DisplayName = user.DisplayName,
+        MustChangePassword = user.MustChangePassword
     };
-}
+} 
