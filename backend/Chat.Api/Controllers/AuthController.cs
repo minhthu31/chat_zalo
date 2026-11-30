@@ -65,7 +65,7 @@ public sealed class AuthController : ControllerBase
     }
 
     [HttpPost("provision")]
-    [AllowAnonymous]
+    [Authorize(Roles = "Admin")]
     public async Task<IActionResult> Provision([FromBody] RegisterRequest? request)
     {
         try
