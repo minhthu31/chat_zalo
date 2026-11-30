@@ -99,6 +99,9 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
         public Task<HttpResponseMessage> Unpin(Guid conversationId, Guid messageId, bool csrf = true, bool invalidCsrf = false) =>
             Send(HttpMethod.Delete, $"/api/conversations/{conversationId}/pins/{messageId}", csrf: csrf, invalidCsrf: invalidCsrf);
 
+        public Task<HttpResponseMessage> ListPins(Guid conversationId) =>
+            Send(HttpMethod.Get, $"/api/conversations/{conversationId}/pins");
+
         public async Task<Guid> Register()
         {
             var name = "pin" + Guid.NewGuid().ToString("N");
@@ -138,6 +141,24 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
             });
             Assert.Equal(HttpStatusCode.Created, res.StatusCode);
             return (await Json(res)).GetProperty("id").GetGuid();
+        }
+
+        public async Task<Guid> SendFileOnlyMessage(Guid conversationId, string fileName)
+        {
+            using var tokenResponse = await _client.GetAsync("/api/auth/csrf");
+            var token = (await Json(tokenResponse)).GetProperty("token").GetString();
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/conversations/{conversationId}/attachments");
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent("Pinned file sample"), "file", fileName);
+            request.Content = form;
+            request.Headers.Add("X-CSRF-TOKEN", token);
+            using var upload = await _client.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Created, upload.StatusCode);
+            var fileId = (await Json(upload)).GetProperty("id").GetGuid();
+            using var sent = await Send(HttpMethod.Post, $"/api/conversations/{conversationId}/messages/attachments",
+                new { clientMessageId = Guid.NewGuid(), body = "", attachmentIds = new[] { fileId } });
+            Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+            return (await Json(sent)).GetProperty("message").GetProperty("id").GetGuid();
         }
 
         public void Dispose() => _client.Dispose();
@@ -202,6 +223,12 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
         var msgId = await admin.SendMessage(groupId, "Important announcement");
         var concurrentMsgId = await member.SendMessage(groupId, "Concurrent pin target");
 
+        using (var empty = await member.ListPins(groupId))
+        {
+            Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+            Assert.Empty((await Json(empty)).EnumerateArray());
+        }
+
         // 1. Member ghim tin -> 204, DB có đúng 1 dòng PinnedMessages
         Assert.Equal(HttpStatusCode.NoContent, (await member.Pin(groupId, msgId)).StatusCode);
 
@@ -211,6 +238,16 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
             var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
             var pin = await db.PinnedMessages.SingleAsync(p => p.ConversationId == groupId && p.MessageId == msgId);
             firstPinnedAt = pin.PinnedAt;
+        }
+
+        using (var listed = await member.ListPins(groupId))
+        {
+            Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+            var pin = Assert.Single((await Json(listed)).EnumerateArray());
+            Assert.Equal(msgId, pin.GetProperty("messageId").GetGuid());
+            Assert.Equal(firstPinnedAt, pin.GetProperty("pinnedAt").GetDateTimeOffset());
+            Assert.Equal(TimeSpan.Zero, pin.GetProperty("pinnedAt").GetDateTimeOffset().Offset);
+            Assert.Equal("Important announcement", pin.GetProperty("previewText").GetString());
         }
 
         // 2. Chờ 50ms rồi ghim lặp cùng tin -> 204, DB vẫn chỉ 1 dòng và PinnedAt không đổi
@@ -227,6 +264,12 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
 
         // 3. Thành viên khác (Admin) bỏ ghim tin đó -> 204, xóa bản ghi PinnedMessages nhưng tin trong Messages còn nguyên
         Assert.Equal(HttpStatusCode.NoContent, (await admin.Unpin(groupId, msgId)).StatusCode);
+
+        using (var cleared = await member.ListPins(groupId))
+        {
+            Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+            Assert.Empty((await Json(cleared)).EnumerateArray());
+        }
 
         using (var scope = factory.Services.CreateScope())
         {
@@ -254,6 +297,13 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
             admin.Pin(groupId, concurrentMsgId),
             member2.Pin(groupId, concurrentMsgId));
         Assert.All(concurrentResults, res => Assert.Equal(HttpStatusCode.NoContent, res.StatusCode));
+
+        using (var ordered = await member.ListPins(groupId))
+        {
+            Assert.Equal(HttpStatusCode.OK, ordered.StatusCode);
+            var ids = (await Json(ordered)).EnumerateArray().Select(pin => pin.GetProperty("messageId").GetGuid());
+            Assert.Equal(new[] { concurrentMsgId, msgId }, ids);
+        }
 
         using (var scope = factory.Services.CreateScope())
         {
@@ -320,6 +370,14 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
         var addLateRes = await admin.Send(HttpMethod.Post, $"/api/conversations/{group1Id}/members", new { userId = lateJoinerId });
         Assert.Equal(HttpStatusCode.Created, addLateRes.StatusCode);
 
+        using (var latePins = await lateJoiner.ListPins(group1Id))
+        {
+            Assert.Equal(HttpStatusCode.OK, latePins.StatusCode);
+            Assert.Equal(msgByC, Assert.Single((await Json(latePins)).EnumerateArray()).GetProperty("messageId").GetGuid());
+        }
+        await Error(await outsider.ListPins(group1Id), HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
+        await Error(await a.ListPins(Guid.NewGuid()), HttpStatusCode.NotFound, "NOT_FOUND");
+
         // Leaver rời nhóm
         Assert.Equal(HttpStatusCode.NoContent, (await leaver.Send(HttpMethod.Post, $"/api/conversations/{group1Id}/leave")).StatusCode);
 
@@ -351,6 +409,12 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
 
         // 5. Trong Group: A chặn B -> cả A và B gọi PUT/DELETE lên tin của đối phương đều trả 404 NOT_FOUND (không xóa ghim do C tạo), nhưng vẫn ghim/bỏ ghim được tin của C
         Assert.Equal(HttpStatusCode.NoContent, (await a.Send(HttpMethod.Put, $"/api/blocks/{bid}")).StatusCode);
+
+        using (var visiblePins = await b.ListPins(group1Id))
+        {
+            Assert.Equal(HttpStatusCode.OK, visiblePins.StatusCode);
+            Assert.Equal(msgByC, Assert.Single((await Json(visiblePins)).EnumerateArray()).GetProperty("messageId").GetGuid());
+        }
 
         await Error(await a.Pin(group1Id, msgByB), HttpStatusCode.NotFound, "NOT_FOUND");
         await Error(await a.Unpin(group1Id, msgByB), HttpStatusCode.NotFound, "NOT_FOUND");
@@ -395,6 +459,17 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
 
         var msgId = await a.SendMessage(directId, "Direct hello");
 
+        var fileOnlyId = await a.SendFileOnlyMessage(directId, "notes.txt");
+        Assert.Equal(HttpStatusCode.NoContent, (await a.Pin(directId, fileOnlyId)).StatusCode);
+        using (var filePins = await b.ListPins(directId))
+        {
+            Assert.Equal(HttpStatusCode.OK, filePins.StatusCode);
+            var pin = Assert.Single((await Json(filePins)).EnumerateArray());
+            Assert.Equal(fileOnlyId, pin.GetProperty("messageId").GetGuid());
+            Assert.Equal("notes.txt", pin.GetProperty("previewText").GetString());
+        }
+        Assert.Equal(HttpStatusCode.NoContent, (await b.Unpin(directId, fileOnlyId)).StatusCode);
+
         // Outsider bị 403 CONVERSATION_ACCESS_DENIED
         await Error(await outsider.Pin(directId, msgId), HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
 
@@ -416,6 +491,10 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
 
         await Error(await b.Pin(directId, msgId), HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
         await Error(await b.Unpin(directId, msgId), HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
+        await Error(await b.ListPins(directId), HttpStatusCode.Forbidden, "CONVERSATION_ACCESS_DENIED");
+        using var allowedPins = await a.ListPins(directId);
+        Assert.Equal(HttpStatusCode.OK, allowedPins.StatusCode);
+        Assert.Equal(msgId, Assert.Single((await Json(allowedPins)).EnumerateArray()).GetProperty("messageId").GetGuid());
     }
 
     [Fact]

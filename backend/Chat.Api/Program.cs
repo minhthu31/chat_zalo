@@ -265,6 +265,7 @@ builder.Services.AddScoped<IAttachmentMessageService, AttachmentMessageService>(
 builder.Services.AddScoped<IConversationSettingsService, ConversationSettingsService>();
 builder.Services.AddScoped<IMessageReceiptService, MessageReceiptService>();
 builder.Services.AddScoped<IPinnedMessageCommandService, PinnedMessageCommandService>();
+builder.Services.AddScoped<IPinnedMessageQueryService, PinnedMessageQueryService>();
 
 
 var app = builder.Build();
