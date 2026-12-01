@@ -21,7 +21,7 @@
 @inject NotificationService Notifications
 @inject ChatHubClient SharedHub
 
-<PageTitle>Tin nhắn · chat_zalo</PageTitle>
+<PageTitle>Tin nhắn · together</PageTitle>
 <link rel="stylesheet" href="css/chat.css" />
 <div class="as-root chat-root">
 <section class="chat-shell">
@@ -122,7 +122,7 @@
                                   Retry="@(active.Pending is not null)" Disabled="@(active.Sending || !active.Initialized || (sendPermissions.TryGetValue(id, out var allowed) && !allowed))" OnSend="SendAsync"
                                   Files="active.Extras().Files" OnFilesChanged="OnFilesChangedAsync" UploadStatus="@active.Extras().UploadStatus" />
                 }
-                else { <div class="chat-empty"><span class="brand-mark">C</span><h2>Chào mừng đến chat_zalo</h2><p>Chọn một hội thoại hoặc bắt đầu trò chuyện với bạn bè.</p></div> }
+                else { <div class="chat-empty"><span class="brand-mark">T</span><h2>Chào mừng đến together</h2><p>Chọn một hội thoại hoặc bắt đầu trò chuyện với bạn bè.</p></div> }
             </main>
         </div>
     }

@@ -5,7 +5,7 @@
 @inject IBlockApiClient Api
 @inject IUserApiClient Users
 @inject PresenceState Presence
-@if (!Embedded) { <PageTitle>Người đã chặn · chat_zalo</PageTitle> }
+@if (!Embedded) { <PageTitle>Người đã chặn · together</PageTitle> }
 <div class="as-root"><div class="page">@if (!Embedded) { <UserBar /> }<section class="card">
 @if (!Embedded) { <h1>Người đã chặn</h1> }@if (!Embedded) { <button class="btn btn-sm" disabled="@busy" @onclick="Load">Tải lại</button> }
 @if (error is not null) { <p class="alert alert-error" role="alert">@error</p> }
