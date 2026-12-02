@@ -104,7 +104,7 @@
                             </div>
                         </details>
                     </div>
-                    <PinnedMessages Items="@(pins?.For(id) ?? Array.Empty<PinnedMessageDto>())" BusyIds="@(pins?.BusyIds(id))" Error="@pins?.ErrorFor(id)" OnUnpin="TogglePinAsync" />
+                    <PinnedMessages Items="@(pins?.For(id) ?? Array.Empty<PinnedMessageDto>())" BusyIds="@(pins?.BusyIds(id))" Error="@pins?.ErrorFor(id)" Ready="@(pins?.IsReady(id) == true)" Loading="@(pins?.IsLoading(id) == true)" CanRetry="@(pins?.LoadFailed(id) == true)" OnUnpin="TogglePinAsync" OnRetry="RetryPinsAsync" />
                     @if (active.Loading) { <p class="chat-loading" role="status">Đang tải tin nhắn…</p> }
                     @if (active.HasOlder)
                     {
@@ -116,7 +116,7 @@
                                  StatusFor="@(m => receipts?.StatusFor(id, m, Auth.CurrentUser!.Id, IsGroup(id), blockedByMe))"
                                  ConversationId="id" HasOlder="active.HasOlder" Loading="active.Loading" OnLoadOlder="LoadOlderAsync"
                                  OnSeen="@(ids => OnMessagesSeenAsync(id, ids))"
-                                 PinnedIds="@(pins?.PinnedIds(id))" PinBusyIds="@(pins?.BusyIds(id))" OnTogglePin="TogglePinAsync"
+                                 PinnedIds="@(pins?.PinnedIds(id))" PinBusyIds="@(pins?.BusyIds(id))" PinsReady="@(pins?.IsReady(id) == true)" OnTogglePin="TogglePinAsync"
                                  UnknownSenderLabel="@(IsGroup(id) ? "Thành viên đã rời nhóm" : "Đối phương")" />
                     @if (errors.TryGetValue(id, out var sendError)) { <p class="alert alert-error" role="alert">@sendError</p> }
                     @if (sendPermissions.TryGetValue(id, out var canSend) && !canSend) { <p class="muted">Bạn cần đang là bạn bè và bỏ chặn để gửi tin nhắn.</p> }
@@ -632,6 +632,9 @@
     // Ghim / bỏ ghim một tin của hội thoại đang mở (PUT/DELETE kèm CSRF, xong thì tải lại danh sách ghim)
     private Task TogglePinAsync(Guid messageId) =>
         session?.State.SelectedId is Guid id && pins is not null ? pins.ToggleAsync(id, messageId) : Task.CompletedTask;
+
+    private Task RetryPinsAsync() =>
+        session?.State.SelectedId is Guid id && pins is not null ? pins.LoadAsync(id) : Task.CompletedTask;
 
     private Task LoadOlderAsync()
     {

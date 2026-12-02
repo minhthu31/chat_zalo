@@ -23,3 +23,4 @@
 .chat-root .pinned-list .pin-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .chat-root .message-actions{margin-top:6px}
 .chat-root .message-actions .pin-toggle{font-size:11px;padding:2px 8px}
+.chat-root .pinned-loading{margin:4px 0 0;font-size:12px;color:var(--muted,#667)}

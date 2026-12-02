@@ -44,10 +44,11 @@ public sealed class PinTests
         var message = Guid.NewGuid();
         var fake = new FakePins();
         var coordinator = new PinCoordinator(fake);
+        await coordinator.LoadAsync(conversation);
 
         await coordinator.ToggleAsync(conversation, message);
         Assert.True(coordinator.IsPinned(conversation, message));
-        Assert.Equal(1, fake.GetCalls);
+        Assert.Equal(2, fake.GetCalls);   // 1 lần tải ban đầu + 1 lần tải lại sau PUT
 
         await coordinator.ToggleAsync(conversation, message);
         Assert.False(coordinator.IsPinned(conversation, message));
@@ -61,6 +62,7 @@ public sealed class PinTests
         var message = Guid.NewGuid();
         var fake = new FakePins();
         var coordinator = new PinCoordinator(fake);
+        await coordinator.LoadAsync(conversation);
         await coordinator.ToggleAsync(conversation, message);
 
         fake.FailNext = new ApiException(403, "GROUP_ACCESS_DENIED", "denied");
@@ -114,6 +116,103 @@ public sealed class PinTests
         Assert.Equal("mới", Assert.Single(coordinator.For(a)).PreviewText);
     }
 
+    [Fact]
+    public async Task ButtonsAreDisabledAndToggleDoesNothingUntilListIsLoaded()
+    {
+        var conversation = Guid.NewGuid();
+        var message = Guid.NewGuid();
+        var fake = new FakePins();
+        fake.Stored[conversation] = [new PinnedMessageDto(message, "đã ghim từ trước")];
+        var gate = new TaskCompletionSource();
+        fake.GateFor = conversation;
+        fake.Gate = gate.Task;
+        var coordinator = new PinCoordinator(fake);
+
+        var load = coordinator.LoadAsync(conversation);   // GET chưa trả về
+        Assert.False(coordinator.IsReady(conversation));
+        Assert.True(coordinator.IsLoading(conversation));
+        await coordinator.ToggleAsync(conversation, message);   // không được gửi PUT nhầm
+        Assert.Equal(0, fake.PinCalls);
+        Assert.Equal(0, fake.UnpinCalls);
+
+        gate.SetResult();
+        await load;
+        Assert.True(coordinator.IsReady(conversation));
+        Assert.True(coordinator.IsPinned(conversation, message));
+        await coordinator.ToggleAsync(conversation, message);   // giờ mới đúng là bỏ ghim
+        Assert.Equal(1, fake.UnpinCalls);
+        Assert.Equal(0, fake.PinCalls);
+    }
+
+    [Fact]
+    public async Task MessageStaysBusyUntilReloadedListArrivesAfterToggle()
+    {
+        var conversation = Guid.NewGuid();
+        var message = Guid.NewGuid();
+        var fake = new FakePins();
+        var coordinator = new PinCoordinator(fake);
+        await coordinator.LoadAsync(conversation);
+
+        var gate = new TaskCompletionSource();
+        fake.GateFor = conversation;
+        fake.Gate = gate.Task;                                   // lần tải lại sau PUT sẽ chậm
+        var toggle = coordinator.ToggleAsync(conversation, message);
+        await Task.Yield();
+
+        Assert.Equal(1, fake.PinCalls);
+        Assert.True(coordinator.IsBusy(conversation, message));  // PUT xong nhưng danh sách mới chưa về: vẫn bận
+        Assert.False(coordinator.IsReady(conversation));
+        Assert.False(coordinator.IsPinned(conversation, message));
+
+        gate.SetResult();
+        await toggle;
+        Assert.False(coordinator.IsBusy(conversation, message));
+        Assert.True(coordinator.IsReady(conversation));
+        Assert.True(coordinator.IsPinned(conversation, message)); // nhãn đúng "Bỏ ghim" khi nút bật lại
+    }
+
+    [Fact]
+    public async Task FailedLoadDisablesButtonsShowsErrorAndRetryRecovers()
+    {
+        var conversation = Guid.NewGuid();
+        var message = Guid.NewGuid();
+        var fake = new FakePins();
+        fake.Stored[conversation] = [new PinnedMessageDto(message, "tin ghim")];
+        fake.FailGetNext = new ApiException(0, "NETWORK_ERROR", "offline");
+        var coordinator = new PinCoordinator(fake);
+
+        await coordinator.LoadAsync(conversation);
+        Assert.False(coordinator.IsReady(conversation));
+        Assert.True(coordinator.LoadFailed(conversation));
+        Assert.NotNull(coordinator.ErrorFor(conversation));
+        await coordinator.ToggleAsync(conversation, message);
+        Assert.Equal(0, fake.PinCalls + fake.UnpinCalls);
+
+        await coordinator.LoadAsync(conversation);               // người dùng bấm "Thử lại"
+        Assert.True(coordinator.IsReady(conversation));
+        Assert.False(coordinator.LoadFailed(conversation));
+        Assert.Null(coordinator.ErrorFor(conversation));
+        Assert.True(coordinator.IsPinned(conversation, message));
+    }
+
+    [Fact]
+    public async Task ReloadFailureAfterSuccessfulToggleDisablesButtonsInsteadOfShowingOldLabels()
+    {
+        var conversation = Guid.NewGuid();
+        var message = Guid.NewGuid();
+        var fake = new FakePins();
+        var coordinator = new PinCoordinator(fake);
+        await coordinator.LoadAsync(conversation);
+
+        fake.FailGetNext = new ApiException(0, "NETWORK_ERROR", "offline");   // PUT ok, GET sau đó lỗi
+        await coordinator.ToggleAsync(conversation, message);
+
+        Assert.Equal(1, fake.PinCalls);
+        Assert.False(coordinator.IsBusy(conversation, message));
+        Assert.False(coordinator.IsReady(conversation));          // nút không bật lại với nhãn cũ
+        Assert.True(coordinator.LoadFailed(conversation));
+    }
+
     private static HttpResponseMessage Json(HttpStatusCode status, string json) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
@@ -127,13 +226,22 @@ public sealed class PinTests
     {
         public Dictionary<Guid, List<PinnedMessageDto>> Stored { get; } = [];
         public int GetCalls;
+        public int PinCalls;
+        public int UnpinCalls;
         public ApiException? FailNext;
+        public ApiException? FailGetNext;
         public Guid? GateFor;
         public Task? Gate;
 
         public async Task<List<PinnedMessageDto>> GetAsync(Guid conversationId)
         {
             GetCalls++;
+            if (FailGetNext is not null)
+            {
+                var error = FailGetNext;
+                FailGetNext = null;
+                throw error;
+            }
             var snapshot = Stored.GetValueOrDefault(conversationId)?.ToList() ?? [];
             if (Gate is not null && GateFor == conversationId) await Gate;
             return snapshot;
@@ -141,6 +249,7 @@ public sealed class PinTests
 
         public Task PinAsync(Guid conversationId, Guid messageId)
         {
+            PinCalls++;
             Fail();
             if (!Stored.TryGetValue(conversationId, out var list)) Stored[conversationId] = list = [];
             list.Add(new PinnedMessageDto(messageId, "preview"));
@@ -149,6 +258,7 @@ public sealed class PinTests
 
         public Task UnpinAsync(Guid conversationId, Guid messageId)
         {
+            UnpinCalls++;
             Fail();
             Stored[conversationId].RemoveAll(p => p.MessageId == messageId);
             return Task.CompletedTask;
