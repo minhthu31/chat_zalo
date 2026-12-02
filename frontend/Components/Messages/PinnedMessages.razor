@@ -1,0 +1,38 @@
+@using global::Chat.Client.Models
+@if (Items.Count > 0 || Error is not null || Loading)
+{
+    <section class="pinned-messages" aria-label="Tin nhắn đã ghim">
+        @if (Items.Count > 0)
+        {
+            <h3 class="pinned-title">📌 Tin đã ghim <small>(@Items.Count)</small></h3>
+            <ul class="pinned-list">
+                @foreach (var pin in Items)
+                {
+                    <li @key="pin.MessageId" data-pinned-message-id="@pin.MessageId">
+                        <span class="pin-text">@(string.IsNullOrWhiteSpace(pin.PreviewText) ? "(Tin nhắn không có nội dung chữ)" : pin.PreviewText)</span>
+                        <button type="button" class="btn btn-sm" disabled="@(!Ready || BusyIds?.Contains(pin.MessageId) == true)"
+                                @onclick="() => OnUnpin.InvokeAsync(pin.MessageId)">Bỏ ghim</button>
+                    </li>
+                }
+            </ul>
+        }
+        @if (Loading) { <p class="pinned-loading" role="status">Đang tải tin đã ghim…</p> }
+        @if (Error is not null)
+        {
+            <p class="alert alert-error" role="alert">
+                @Error
+                @if (CanRetry) { <button type="button" class="btn btn-sm" @onclick="() => OnRetry.InvokeAsync()">Thử lại</button> }
+            </p>
+        }
+    </section>
+}
+@code {
+    [Parameter] public IReadOnlyList<PinnedMessageDto> Items { get; set; } = [];
+    [Parameter] public IReadOnlySet<Guid>? BusyIds { get; set; }
+    [Parameter] public string? Error { get; set; }
+    [Parameter] public bool Ready { get; set; }
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public bool CanRetry { get; set; }
+    [Parameter] public EventCallback<Guid> OnUnpin { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+}
