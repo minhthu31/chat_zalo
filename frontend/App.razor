@@ -3,7 +3,7 @@
 @inject AuthState Auth
 @inject NavigationManager Nav
 
-<Router AppAssembly="@typeof(App).Assembly" OnNavigate="HandleOnNavigate">
+<Router AppAssembly="@typeof(App).Assembly" OnNavigateAsync="HandleOnNavigateAsync">
     <Found Context="routeData">
         <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
     </Found>
@@ -20,7 +20,6 @@
     protected override async Task OnInitializedAsync()
     {
         Auth.OnChange += HandleAuthChanged;
-        Nav.LocationChanged += HandleLocationChanged;
 
         if (!Auth.IsInitialized)
         {
@@ -31,14 +30,10 @@
         EnforcePasswordChangeRedirect();
     }
 
-    private void HandleOnNavigate(NavigationContext context)
+    private Task HandleOnNavigateAsync(NavigationContext context)
     {
         EnforcePasswordChangeRedirect(context.Path);
-    }
-
-    private void HandleLocationChanged(object? sender, LocationChangedEventArgs e)
-    {
-        EnforcePasswordChangeRedirect(Nav.ToBaseRelativePath(e.Location));
+        return Task.CompletedTask;
     }
 
     private void HandleAuthChanged()
@@ -72,6 +67,5 @@
     public void Dispose()
     {
         Auth.OnChange -= HandleAuthChanged;
-        Nav.LocationChanged -= HandleLocationChanged;
     }
 }
