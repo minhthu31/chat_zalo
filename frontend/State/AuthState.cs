@@ -17,6 +17,8 @@ public class AuthState
 
     public bool IsAuthenticated => CurrentUser is not null;
 
+    public bool RequiresPasswordChange => CurrentUser?.MustChangePassword == true;
+
     // false cho tới khi hỏi server xong lần đầu, để trang biết đang "chờ" chứ chưa phải "chưa đăng nhập"
     public bool IsInitialized { get; private set; }
 

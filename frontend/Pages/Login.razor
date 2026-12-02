@@ -1,12 +1,14 @@
 @page "/login"
 @using global::Chat.Client.Components.Auth
+@using global::Chat.Client.State
 @inject NavigationManager Nav
+@inject AuthState Auth
 
 <div class="as-root auth-center auth-entry">
     <div class="page page-narrow">
         <div class="brand">
             <div class="auth-mark" aria-hidden="true"><span></span><span></span></div>
-            <div class="brand-name">together</div>
+            <div class="brand-name">chat_zalo</div>
             <div class="brand-tagline">Kết nối bạn bè, trò chuyện mọi lúc</div>
         </div>
 
@@ -31,5 +33,14 @@
     [SupplyParameterFromQuery]
     public bool Changed { get; set; }
 
-    private void GoHome() => Nav.NavigateTo("/chat");
+    private void GoHome()
+    {
+        if (Auth.RequiresPasswordChange)
+        {
+            Nav.NavigateTo("/change-password");
+            return;
+        }
+
+        Nav.NavigateTo("/chat");
+    }
 }
