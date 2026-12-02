@@ -29,5 +29,9 @@
     <Compile Include="../../../frontend/Services/IMessageReceiptApiClient.cs" Link="Services/IMessageReceiptApiClient.cs" />
     <Compile Include="../../../frontend/State/ConversationExtras.cs" Link="State/ConversationExtras.cs" />
     <Compile Include="../../../frontend/State/ReceiptCoordinator.cs" Link="State/ReceiptCoordinator.cs" />
+    <Compile Include="../../../frontend/Services/PinsApiClient.cs" Link="Services/PinsApiClient.cs" />
+    <Compile Include="../../../frontend/Services/PinErrors.cs" Link="Services/PinErrors.cs" />
+    <Compile Include="../../../frontend/Models/Messages/PinnedMessageDto.cs" Link="Models/PinnedMessageDto.cs" />
+    <Compile Include="../../../frontend/State/PinCoordinator.cs" Link="State/PinCoordinator.cs" />
   </ItemGroup>
 </Project>

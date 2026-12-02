@@ -104,6 +104,7 @@
                             </div>
                         </details>
                     </div>
+                    <PinnedMessages Items="@(pins?.For(id) ?? Array.Empty<PinnedMessageDto>())" BusyIds="@(pins?.BusyIds(id))" Error="@pins?.ErrorFor(id)" OnUnpin="TogglePinAsync" />
                     @if (active.Loading) { <p class="chat-loading" role="status">Đang tải tin nhắn…</p> }
                     @if (active.HasOlder)
                     {
@@ -115,6 +116,7 @@
                                  StatusFor="@(m => receipts?.StatusFor(id, m, Auth.CurrentUser!.Id, IsGroup(id), blockedByMe))"
                                  ConversationId="id" HasOlder="active.HasOlder" Loading="active.Loading" OnLoadOlder="LoadOlderAsync"
                                  OnSeen="@(ids => OnMessagesSeenAsync(id, ids))"
+                                 PinnedIds="@(pins?.PinnedIds(id))" PinBusyIds="@(pins?.BusyIds(id))" OnTogglePin="TogglePinAsync"
                                  UnknownSenderLabel="@(IsGroup(id) ? "Thành viên đã rời nhóm" : "Đối phương")" />
                     @if (errors.TryGetValue(id, out var sendError)) { <p class="alert alert-error" role="alert">@sendError</p> }
                     @if (sendPermissions.TryGetValue(id, out var canSend) && !canSend) { <p class="muted">Bạn cần đang là bạn bè và bỏ chặn để gửi tin nhắn.</p> }
@@ -214,6 +216,8 @@
         session = new ChatSession(messagesApi, PageSize);
         attachmentCoordinator = new AttachmentCoordinator(session, AttachmentApi);
         receipts = new ReceiptCoordinator(session, ReceiptApi);
+        pins = new PinCoordinator(new PinsApiClient(RequestSender));
+        pins.Changed += OnPinsChanged;
         hub = SharedHub;
         hub.ConversationChanged += OnChanged;
         hub.Reconnected += OnReconnected;
@@ -242,6 +246,7 @@
             if (disposed) return;
             discoveryLifetime.Cancel();
             session?.Reset();
+            pins?.Reset();
             conversations.Clear();
             conversationTitles.Clear();
             conversationPeers.Clear();
@@ -325,6 +330,7 @@
 
     private bool networkErrorShown;   // dòng lỗi đang hiện là lỗi mạng (sẽ tự mất khi kết nối lại)
     private ReceiptCoordinator? receipts;
+    private PinCoordinator? pins;
     private HashSet<Guid> blockedByMe = [];
     private IDisposable? activityReference;
 
@@ -458,6 +464,7 @@
         {
             await RunAsync(id, () => IsGroup(id) ? session.RefreshVisibleAsync(id) : session.SyncAsync(id));
             await Notifications.RefreshAsync(id);
+            if (pins is not null) await pins.LoadAsync(id);
             // Hợp đồng: kết nối lại thì Join lại -> đồng bộ tin (xong ở trên) -> tải lại mốc đã nhận/đã xem và cài đặt thông báo
             if (receipts is not null) await receipts.LoadAsync(id, IsGroup(id), Auth.CurrentUser!.Id);
         }
@@ -552,8 +559,10 @@
             if (disposed || !Auth.IsAuthenticated) return;
             if (owner.State.SelectedId is Guid id)
             {
+                var pinsTask = pins?.LoadAsync(id) ?? Task.CompletedTask;
                 await RunAsync(id, () => IsGroup(id) ? owner.RefreshVisibleAsync(id) : owner.SyncAsync(id));
                 await EnsureMembersAsync(id);
+                await pinsTask;
             }
             else if (OpenConversationId is Guid wanted && conversations.Any(c => c.Id == wanted)) await SelectAsync(wanted);
             else if (conversations.Count > 0) await SelectAsync(conversations[0].Id);
@@ -610,10 +619,19 @@
         if (disposed || session is null || !Auth.IsAuthenticated) return;
         var owner = session;
         owner.State.SelectedId = id;
+        // Tải tin ghim song song với tin nhắn; PinCoordinator giữ theo từng hội thoại nên chuyển nhanh cũng không lẫn dữ liệu
+        var pinsTask = pins?.LoadAsync(id) ?? Task.CompletedTask;
         await RunAsync(id, () => IsGroup(id) ? owner.RefreshVisibleAsync(id) : owner.SyncAsync(id));
         await EnsureMembersAsync(id);
+        await pinsTask;
         if (receipts is not null) await receipts.LoadAsync(id, IsGroup(id), Auth.CurrentUser!.Id); // mốc đã nhận/đã xem của những người trong hội thoại
     }
+
+    private void OnPinsChanged() => _ = InvokeAsync(() => { if (!disposed) StateHasChanged(); });
+
+    // Ghim / bỏ ghim một tin của hội thoại đang mở (PUT/DELETE kèm CSRF, xong thì tải lại danh sách ghim)
+    private Task TogglePinAsync(Guid messageId) =>
+        session?.State.SelectedId is Guid id && pins is not null ? pins.ToggleAsync(id, messageId) : Task.CompletedTask;
 
     private Task LoadOlderAsync()
     {
@@ -691,6 +709,7 @@
         disposed = true;
         discoveryLifetime.Cancel();
         session?.Reset();
+        if (pins is not null) pins.Changed -= OnPinsChanged;
         Auth.OnChange -= OnAuthChanged;
         // ChatHubClient is shared with MainLayout; release this page's subscriptions,
         // but do not dispose the application-wide SignalR connection here.
