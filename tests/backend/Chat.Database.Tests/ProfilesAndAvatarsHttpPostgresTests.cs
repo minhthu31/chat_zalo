@@ -121,6 +121,14 @@ public class ProfilesAndAvatarsHttpPostgresTests
             Assert.Equal(HttpStatusCode.Created, r.StatusCode);
             var id = (await Json(r)).GetProperty("id").GetGuid();
             Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = "Review123!" })).StatusCode);
+            using var changed = await Send(HttpMethod.Post, "/api/auth/change-password", new
+            {
+                currentPassword = "Review123!",
+                newPassword = "ReviewChanged123!"
+            });
+            Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+            using var relogin = await Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = "ReviewChanged123!" });
+            Assert.Equal(HttpStatusCode.OK, relogin.StatusCode);
             return id;
         }
 
@@ -575,7 +583,7 @@ public class ProfilesAndAvatarsHttpPostgresTests
         using var a2 = new Session(factory);
         // a2 login as the same user
         var name = (await Json(await a1.Send(HttpMethod.Get, $"/api/users/{aid}/profile"))).GetProperty("username").GetString()!;
-        var loginRes = await a2.Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = "Review123!" });
+        var loginRes = await a2.Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = "ReviewChanged123!" });
         Assert.Equal(HttpStatusCode.OK, loginRes.StatusCode);
 
         // Gửi đồng thời 2 request PUT /api/users/me/avatar bằng Task.WhenAll cho cùng một user

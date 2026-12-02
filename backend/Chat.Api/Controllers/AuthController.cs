@@ -8,7 +8,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Transactions;
 
 namespace Chat.Api.Controllers;
 
@@ -260,35 +259,21 @@ internal sealed class IdentityAccountGateway : IAccountGateway
                 ChangePasswordStatus.InvalidInput,
                 "Không tìm thấy tài khoản.");
 
-        using var scope = new TransactionScope(TransactionScopeAsyncFlowOption.Enabled);
-
+        // Identity persists the password hash, security stamp and this flag in one user update.
+        var mustChangePassword = user.MustChangePassword;
+        user.MustChangePassword = false;
         var result = await _users.ChangePasswordAsync(user, currentPassword, newPassword);
         if (!result.Succeeded)
         {
-            if (result.Errors.Any(error =>
-                    error.Code == nameof(IdentityErrorDescriber.PasswordMismatch)))
-            {
+            user.MustChangePassword = mustChangePassword;
+            if (result.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.PasswordMismatch)))
                 return new ChangePasswordResult(ChangePasswordStatus.InvalidCurrentPassword);
-            }
 
             return new ChangePasswordResult(
                 ChangePasswordStatus.InvalidInput,
                 string.Join(" ", result.Errors.Select(error => error.Description)));
         }
 
-        if (user.MustChangePassword)
-        {
-            user.MustChangePassword = false;
-            var updateResult = await _users.UpdateAsync(user);
-            if (!updateResult.Succeeded)
-            {
-                return new ChangePasswordResult(
-                    ChangePasswordStatus.InvalidInput,
-                    string.Join(" ", updateResult.Errors.Select(error => error.Description)));
-            }
-        }
-
-        scope.Complete();
         return new ChangePasswordResult(ChangePasswordStatus.Success);
     }
 
