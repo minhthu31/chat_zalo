@@ -1,3 +1,7 @@
+@using Chat.Client.State
+@inject AuthState Auth
+@inject NavigationManager Nav
+
 <Router AppAssembly="@typeof(App).Assembly">
     <Found Context="routeData">
         <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
@@ -8,3 +12,45 @@
         </LayoutView>
     </NotFound>
 </Router>
+
+@code {
+    private bool _initialized;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Auth.OnChange += HandleAuthChanged;
+        if (!Auth.IsInitialized)
+        {
+            await Auth.InitializeAsync();
+        }
+        _initialized = true;
+        EnforcePasswordChangeRedirect();
+    }
+
+    private void HandleAuthChanged()
+    {
+        EnforcePasswordChangeRedirect();
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void EnforcePasswordChangeRedirect()
+    {
+        if (!_initialized && !Auth.IsInitialized)
+        {
+            return;
+        }
+
+        if (!Auth.RequiresPasswordChange)
+        {
+            return;
+        }
+
+        var relativePath = Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0].Trim('/').ToLowerInvariant();
+        if (relativePath == "change-password")
+        {
+            return;
+        }
+
+        Nav.NavigateTo("/change-password");
+    }
+}
