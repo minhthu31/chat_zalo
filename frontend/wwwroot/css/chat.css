@@ -14,3 +14,13 @@
 @media(max-width:760px){.chat-root .chat-shell{padding:16px 10px}.chat-layout{grid-template-columns:1fr;min-height:0}.chat-sidebar{border-right:0;border-bottom:1px solid var(--border);padding:16px}.chat-sidebar nav{display:flex;gap:8px;overflow:auto}.chat-root .conversation{min-width:180px}.chat-root .chat-connection{align-items:flex-start;flex-direction:column}.chat-main{padding:16px}.chat-heading h1{font-size:24px}.chat-heading{margin:18px 0}.chat-root .messages{max-height:50vh}}
 /* Personal conversations: list, messages, and account actions. */
 .direct-layout{grid-template-columns:250px minmax(0,1fr) 260px}.conversation-details{padding:24px 18px;border-left:1px solid var(--border);background:var(--surface);min-width:0}.conversation-details h2{margin:0 0 24px;font-size:16px}.details-person{text-align:center;overflow-wrap:anywhere}.details-person .avatar{margin:auto;width:60px;height:60px;font-size:24px}.details-person h3{margin:12px 0 4px;font-size:18px}.details-person p{margin:0;font-size:13px}.details-status{text-align:center;font-size:13px;padding:10px;background:var(--field-bg);border-radius:10px}.details-actions{display:flex;flex-direction:column;gap:10px;margin-top:20px}.details-help,.details-notice{font-size:13px;line-height:1.6;color:var(--muted)}.details-unfriend{color:var(--danger,#d93025)}.conversation-details a{font-size:13px}.direct-layout .chat-topbar h2{overflow-wrap:anywhere}@media(max-width:1100px) and (min-width:761px){.direct-layout{grid-template-columns:240px minmax(0,1fr)}.conversation-details{grid-column:2;border-top:1px solid var(--border)}}@media(max-width:760px){.direct-layout{grid-template-columns:1fr}.conversation-details{border-left:0;border-top:1px solid var(--border)}}
+
+/* Chat18: khu vực tin ghim và nút Ghim/Bỏ ghim */
+.chat-root .pinned-messages{margin:8px 0;padding:8px 12px;background:var(--brand-soft);border:1px solid var(--border);border-radius:12px}
+.chat-root .pinned-title{font-size:13px;margin:0 0 6px;color:var(--brand-dark)}
+.chat-root .pinned-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:140px;overflow-y:auto}
+.chat-root .pinned-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
+.chat-root .pinned-list .pin-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.chat-root .message-actions{margin-top:6px}
+.chat-root .message-actions .pin-toggle{font-size:11px;padding:2px 8px}
+.chat-root .pinned-loading{margin:4px 0 0;font-size:12px;color:var(--muted,#667)}

@@ -32,6 +32,16 @@
             @if (Attachments is not null && Attachments.TryGetValue(message.Id, out var files)) { <AttachmentList Items="files" /> }
             @{ var status = StatusFor?.Invoke(message); }
             <small title="@LocalTime.Full(local)">#@message.Seq · @LocalTime.Time(local)@(status is null ? "" : " · " + status)</small>
+            @if (OnTogglePin.HasDelegate)
+            {
+                var pinned = PinnedIds?.Contains(message.Id) == true;
+                <div class="message-actions">
+                    <button type="button" class="btn btn-sm pin-toggle" aria-pressed="@(pinned ? "true" : "false")"
+                            disabled="@(!PinsReady || PinBusyIds?.Contains(message.Id) == true)"
+                            title="@(PinsReady ? null : "Đang tải danh sách tin ghim")"
+                            @onclick="() => OnTogglePin.InvokeAsync(message.Id)">@(!PinsReady ? "…" : pinned ? "Bỏ ghim" : "Ghim")</button>
+                </div>
+            }
         </li>
     }
 </ul>
@@ -105,6 +115,13 @@
 
     [Parameter] public IReadOnlyList<MessageResponse> Items { get; set; } = [];
     [Parameter] public Guid CurrentUserId { get; set; }
+
+    // Ghim tin: bật nút Ghim/Bỏ ghim khi trang cha truyền OnTogglePin (mọi thành viên của hội thoại đều dùng được)
+    [Parameter] public IReadOnlySet<Guid>? PinnedIds { get; set; }
+    [Parameter] public IReadOnlySet<Guid>? PinBusyIds { get; set; }
+    // Chỉ true khi đã có danh sách ghim hợp lệ của hội thoại; trước đó nút bị tắt để không gửi nhầm PUT/DELETE
+    [Parameter] public bool PinsReady { get; set; }
+    [Parameter] public EventCallback<Guid> OnTogglePin { get; set; }
 
     // Chữ trạng thái dưới tin của mình ("Đã gửi", "Đã nhận", "Đã xem", "B, C đã xem"); trả null thì không hiện gì
     [Parameter] public Func<MessageResponse, string?>? StatusFor { get; set; }
