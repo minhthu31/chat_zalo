@@ -296,7 +296,39 @@ app.UseCors("Frontend");
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+app.Use(async (context, next) =>
+{
+    if (context.User.Identity?.IsAuthenticated == true)
+    {
+        var path = context.Request.Path.Value ?? string.Empty;
+        var isAllowedPath =
+            path.Equals("/api/auth/change-password", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/api/auth/me", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/api/auth/csrf", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/health", StringComparison.OrdinalIgnoreCase);
 
+        if (!isAllowedPath && (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
+                            || path.StartsWith("/hubs/", StringComparison.OrdinalIgnoreCase)))
+        {
+            var userManager = context.RequestServices.GetRequiredService<UserManager<ApplicationUser>>();
+            var currentUser = await userManager.GetUserAsync(context.User);
+            if (currentUser?.MustChangePassword == true)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsJsonAsync(new AuthErrorResponse
+                {
+                    Code = "PASSWORD_CHANGE_REQUIRED",
+                    Message = "Bạn phải đổi mật khẩu lần đầu trước khi sử dụng chức năng chat."
+                });
+                return;
+            }
+        }
+    }
+
+    await next();
+});
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();

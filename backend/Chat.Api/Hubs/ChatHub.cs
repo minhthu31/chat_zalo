@@ -44,7 +44,16 @@ namespace chat_zalo.Hubs
                 {
                     throw new HubException("Unauthorized user.");
                 }
+var mustChangePassword = await _dbContext.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.MustChangePassword)
+                    .FirstOrDefaultAsync();
 
+                if (mustChangePassword)
+                {
+                    throw new HubException("PASSWORD_CHANGE_REQUIRED");
+                }
                 var kind = await _dbContext.Conversations
                     .AsNoTracking()
                     .Where(c => c.Id == conversationId)
@@ -119,7 +128,17 @@ namespace chat_zalo.Hubs
                 Context.Abort();
                 return;
             }
+var mustChangePassword = await _dbContext.Users
+                .AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => u.MustChangePassword)
+                .FirstOrDefaultAsync();
 
+            if (mustChangePassword)
+            {
+                Context.Abort();
+                return;
+            }
             await base.OnConnectedAsync();
             using var gate = await _tracker.AcquirePresenceGateAsync(userId);
             var change = _tracker.AddConnection(Context.ConnectionId, userId);
