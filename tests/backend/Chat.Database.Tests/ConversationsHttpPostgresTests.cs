@@ -432,6 +432,14 @@ public async Task Messages_CookieCsrfRetryPaginationAndBlocks_FollowContract()
             Assert.Equal(HttpStatusCode.Created, r.StatusCode);
             var id = (await Json(r)).GetProperty("id").GetGuid();
             Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = "Review123!" })).StatusCode);
+            using var changed = await Send(HttpMethod.Post, "/api/auth/change-password", new
+            {
+                currentPassword = "Review123!",
+                newPassword = "ReviewChanged123!"
+            });
+            Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+            using var relogin = await Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = "ReviewChanged123!" });
+            Assert.Equal(HttpStatusCode.OK, relogin.StatusCode);
             return id;
         }
         public void Dispose() => client.Dispose();

@@ -186,6 +186,12 @@ public sealed class SignalRPostgresTests
             Assert.Equal(HttpStatusCode.Created, register.StatusCode);
             var user = await register.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
             Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "api/auth/login", new { usernameOrEmail = username, password = "Task9Test123!" })).StatusCode);
+
+            var changedPassword = "Task9Changed123!";
+            var changeRes = await Send(HttpMethod.Post, "api/auth/change-password", new { currentPassword = "Task9Test123!", newPassword = changedPassword });
+            Assert.Equal(HttpStatusCode.NoContent, changeRes.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "api/auth/login", new { usernameOrEmail = username, password = changedPassword })).StatusCode);
+
             return user.GetProperty("id").GetGuid();
         }
         public async Task Connect()

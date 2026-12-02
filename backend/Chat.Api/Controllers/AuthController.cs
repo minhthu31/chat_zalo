@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Chat.Api.Controllers;
 
 /// <summary>
-/// API phụ trách: POST register, POST login, POST logout, GET me, GET csrf.
+/// API phụ trách: POST register, POST provision, POST login, POST logout, POST change-password, GET me, GET csrf.
 /// </summary>
 [ApiController]
 [Route("api/auth")]
@@ -36,10 +36,6 @@ public sealed class AuthController : ControllerBase
         _antiforgery = antiforgery;
     }
 
-    /// <summary>
-    /// Cấp CSRF token. FE gọi trước register/login và gọi lại sau khi login/logout
-    /// (token gắn với danh tính hiện tại nên đổi sau khi đăng nhập).
-    /// </summary>
     [HttpGet("csrf")]
     [AllowAnonymous]
     public ActionResult<CsrfTokenResponse> GetCsrfToken()
@@ -52,7 +48,6 @@ public sealed class AuthController : ControllerBase
         });
     }
 
-    // 201 + UserResponse, không tự đăng nhập. Trùng username/email: 409.
     [HttpPost("register")]
     [AllowAnonymous]
     public async Task<IActionResult> Register([FromBody] RegisterRequest? request)
@@ -68,7 +63,21 @@ public sealed class AuthController : ControllerBase
         }
     }
 
-    // 200 + UserResponse và phát hành cookie HttpOnly tại HTTP boundary. Sai thông tin: 401 INVALID_CREDENTIALS.
+    [HttpPost("provision")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> Provision([FromBody] RegisterRequest? request)
+    {
+        try
+        {
+            var user = await _auth.ProvisionAsync(request!);
+            return StatusCode(StatusCodes.Status201Created, user);
+        }
+        catch (AuthException ex)
+        {
+            return Error(ex);
+        }
+    }
+
     [HttpPost("login")]
     [AllowAnonymous]
     public async Task<IActionResult> Login([FromBody] LoginRequest? request)
@@ -81,7 +90,6 @@ public sealed class AuthController : ControllerBase
             if (appUser is null)
                 return Error(new AuthException("INVALID_CREDENTIALS", "Tên đăng nhập/email hoặc mật khẩu không đúng.", 401));
 
-            // Không tạo persistent cookie khi contract không có chức năng "Remember me".
             await _signInManager.SignInAsync(appUser, isPersistent: false);
             return Ok(user);
         }
@@ -91,7 +99,6 @@ public sealed class AuthController : ControllerBase
         }
     }
 
-    // 204 và xóa cookie. Chưa đăng nhập: 401 JSON.
     [HttpPost("logout")]
     public async Task<IActionResult> Logout()
     {
@@ -103,7 +110,6 @@ public sealed class AuthController : ControllerBase
         return NoContent();
     }
 
-    // 204 khi đổi mật khẩu thành công. Đăng xuất phiên hiện tại; Security Stamp vô hiệu hóa các phiên cũ khác.
     [HttpPost("change-password")]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest? request)
     {
@@ -126,7 +132,6 @@ public sealed class AuthController : ControllerBase
         }
     }
 
-    // 200 + UserResponse, hoặc 401 JSON khi chưa đăng nhập.
     [HttpGet("me")]
     public async Task<IActionResult> Me()
     {
@@ -141,7 +146,8 @@ public sealed class AuthController : ControllerBase
         {
             Id = appUser.Id,
             Username = appUser.UserName ?? string.Empty,
-            DisplayName = appUser.DisplayName
+            DisplayName = appUser.DisplayName,
+            MustChangePassword = appUser.MustChangePassword
         });
     }
 
@@ -153,10 +159,6 @@ public sealed class AuthController : ControllerBase
             new AuthErrorResponse { Code = "UNAUTHORIZED", Message = "Bạn chưa đăng nhập." });
 }
 
-/// <summary>
-/// Cài đặt IAccountGateway bằng ASP.NET Core Identity. Đặt cùng file controller (thuộc phạm vi được giao)
-/// vì Chat.Api là project duy nhất của phần auth tham chiếu được ApplicationUser mà không sửa Infrastructure.
-/// </summary>
 internal sealed class IdentityAccountGateway : IAccountGateway
 {
     private readonly UserManager<ApplicationUser> _users;
@@ -166,10 +168,13 @@ internal sealed class IdentityAccountGateway : IAccountGateway
         _users = users;
     }
 
-    public async Task<AccountCreateResult> CreateAsync(string userName, string email, string password, string displayName)
+    public async Task<AccountCreateResult> CreateAsync(
+        string userName,
+        string email,
+        string password,
+        string displayName,
+        bool mustChangePassword = false)
     {
-        // Kiểm tra trước để trả 409 ổn định theo contract, kể cả khi Identity
-        // chưa bật RequireUniqueEmail. Cấu hình Identity vẫn nên bật tùy chọn này.
         if (await _users.FindByNameAsync(userName) is not null)
             return new AccountCreateResult(AccountCreateStatus.DuplicateUserName);
 
@@ -182,6 +187,7 @@ internal sealed class IdentityAccountGateway : IAccountGateway
             UserName = userName,
             Email = email,
             DisplayName = displayName,
+            MustChangePassword = mustChangePassword,
             CreatedAt = DateTimeOffset.UtcNow
         };
 
@@ -192,7 +198,6 @@ internal sealed class IdentityAccountGateway : IAccountGateway
         }
         catch (DbUpdateException)
         {
-            // Hai request đăng ký trùng nhau chạy song song: unique index của DB là chốt chặn cuối.
             if (await _users.FindByNameAsync(userName) is not null)
                 return new AccountCreateResult(AccountCreateStatus.DuplicateUserName);
             if (await _users.FindByEmailAsync(email) is not null)
@@ -254,23 +259,21 @@ internal sealed class IdentityAccountGateway : IAccountGateway
                 ChangePasswordStatus.InvalidInput,
                 "Không tìm thấy tài khoản.");
 
+        // Identity persists the password hash, security stamp and this flag in one user update.
+        var mustChangePassword = user.MustChangePassword;
+        user.MustChangePassword = false;
         var result = await _users.ChangePasswordAsync(user, currentPassword, newPassword);
         if (!result.Succeeded)
         {
-            if (result.Errors.Any(error =>
-                    error.Code == nameof(IdentityErrorDescriber.PasswordMismatch)))
-            {
+            user.MustChangePassword = mustChangePassword;
+            if (result.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.PasswordMismatch)))
                 return new ChangePasswordResult(ChangePasswordStatus.InvalidCurrentPassword);
-            }
 
             return new ChangePasswordResult(
                 ChangePasswordStatus.InvalidInput,
                 string.Join(" ", result.Errors.Select(error => error.Description)));
         }
 
-        // UserManager.ChangePasswordAsync updates the Security Stamp.
-        // The controller signs out the current cookie; other cookies carrying
-        // the previous stamp are rejected by SecurityStampValidator.
         return new ChangePasswordResult(ChangePasswordStatus.Success);
     }
 
@@ -278,6 +281,7 @@ internal sealed class IdentityAccountGateway : IAccountGateway
     {
         Id = user.Id,
         Username = user.UserName ?? string.Empty,
-        DisplayName = user.DisplayName
+        DisplayName = user.DisplayName,
+        MustChangePassword = user.MustChangePassword
     };
 }

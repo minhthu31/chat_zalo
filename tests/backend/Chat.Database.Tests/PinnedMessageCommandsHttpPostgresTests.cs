@@ -120,6 +120,14 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
                 password = "Review123!"
             });
             Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+            using var changed = await Send(HttpMethod.Post, "/api/auth/change-password", new
+            {
+                currentPassword = "Review123!",
+                newPassword = "ReviewChanged123!"
+            });
+            Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+            using var relogin = await Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = "ReviewChanged123!" });
+            Assert.Equal(HttpStatusCode.OK, relogin.StatusCode);
             return id;
         }
 

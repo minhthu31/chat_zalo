@@ -1,4 +1,9 @@
-<Router AppAssembly="@typeof(App).Assembly">
+@using Chat.Client.State
+@implements IDisposable
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<Router AppAssembly="@typeof(App).Assembly" OnNavigateAsync="HandleOnNavigateAsync">
     <Found Context="routeData">
         <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
     </Found>
@@ -8,3 +13,59 @@
         </LayoutView>
     </NotFound>
 </Router>
+
+@code {
+    private bool _initialized;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Auth.OnChange += HandleAuthChanged;
+
+        if (!Auth.IsInitialized)
+        {
+            await Auth.InitializeAsync();
+        }
+
+        _initialized = true;
+        EnforcePasswordChangeRedirect();
+    }
+
+    private Task HandleOnNavigateAsync(NavigationContext context)
+    {
+        EnforcePasswordChangeRedirect(context.Path);
+        return Task.CompletedTask;
+    }
+
+    private void HandleAuthChanged()
+    {
+        EnforcePasswordChangeRedirect();
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void EnforcePasswordChangeRedirect(string? rawPath = null)
+    {
+        if (!_initialized && !Auth.IsInitialized)
+        {
+            return;
+        }
+
+        if (!Auth.RequiresPasswordChange)
+        {
+            return;
+        }
+
+        var pathSource = rawPath ?? Nav.ToBaseRelativePath(Nav.Uri);
+        var relativePath = pathSource.Split('?')[0].Split('#')[0].Trim('/').ToLowerInvariant();
+        if (relativePath == "change-password")
+        {
+            return;
+        }
+
+        Nav.NavigateTo("/change-password");
+    }
+
+    public void Dispose()
+    {
+        Auth.OnChange -= HandleAuthChanged;
+    }
+}

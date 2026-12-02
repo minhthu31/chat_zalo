@@ -1,6 +1,8 @@
 @page "/login"
 @using global::Chat.Client.Components.Auth
+@using global::Chat.Client.State
 @inject NavigationManager Nav
+@inject AuthState Auth
 
 <div class="as-root auth-center auth-entry">
     <div class="page page-narrow">
@@ -26,10 +28,18 @@
 </div>
 
 @code {
-    // Trang đổi mật khẩu chuyển sang đây bằng /login?changed=true để hiện dòng thông báo thành công
     [Parameter]
     [SupplyParameterFromQuery]
     public bool Changed { get; set; }
 
-    private void GoHome() => Nav.NavigateTo("/chat");
+    private void GoHome()
+    {
+        if (Auth.RequiresPasswordChange)
+        {
+            Nav.NavigateTo("/change-password");
+            return;
+        }
+
+        Nav.NavigateTo("/chat");
+    }
 }

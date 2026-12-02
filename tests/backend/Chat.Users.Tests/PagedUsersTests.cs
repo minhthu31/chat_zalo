@@ -629,6 +629,7 @@ public sealed class PagedUsersTests
             table.Columns.Add("EmailConfirmed", typeof(bool));
             table.Columns.Add("LockoutEnabled", typeof(bool));
             table.Columns.Add("LockoutEnd", typeof(DateTimeOffset));
+            table.Columns.Add("MustChangePassword", typeof(bool));
             table.Columns.Add("NormalizedEmail", typeof(string));
             table.Columns.Add("NormalizedUserName", typeof(string));
             table.Columns.Add("PasswordHash", typeof(string));
@@ -652,6 +653,7 @@ public sealed class PagedUsersTests
                     user.EmailConfirmed,
                     user.LockoutEnabled,
                     user.LockoutEnd.HasValue ? (object)user.LockoutEnd.Value : DBNull.Value,
+                    user.MustChangePassword,
                     (object?)user.NormalizedEmail ?? DBNull.Value,
                     (object?)user.NormalizedUserName ?? DBNull.Value,
                     (object?)user.PasswordHash ?? DBNull.Value,

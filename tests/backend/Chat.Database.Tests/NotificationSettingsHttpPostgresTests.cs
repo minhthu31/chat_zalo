@@ -37,7 +37,7 @@ public partial class ConversationsHttpPostgresTests
         using var a2 = new Session(factory);
         Assert.Equal(
             HttpStatusCode.OK,
-            (await a2.Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = usernameA, password = "Review123!" })).StatusCode);
+            (await a2.Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = usernameA, password = "ReviewChanged123!" })).StatusCode);
 
         foreach (var pair in new[] { (bid, b), (cid, c) })
         {

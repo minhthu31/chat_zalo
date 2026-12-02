@@ -25,6 +25,7 @@ public class UserResponse
     public Guid Id { get; set; }
     public string Username { get; set; } = "";
     public string DisplayName { get; set; } = "";
+    public bool MustChangePassword { get; set; }
 }
 
 public class CsrfResponse
