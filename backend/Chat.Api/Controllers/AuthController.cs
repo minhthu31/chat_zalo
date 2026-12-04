@@ -2,6 +2,9 @@ using Chat.Application.DTOs.Auth;
 using Chat.Application.Interfaces;
 using Chat.Application.Services;
 using Chat.Api.Filters;
+using Chat.Api.Services;
+using Chat.Infrastructure.Data;
+using System.Security.Cryptography;
 using Chat.Infrastructure.Identity;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authorization;
@@ -50,11 +53,39 @@ public sealed class AuthController : ControllerBase
 
     [HttpPost("register")]
     [AllowAnonymous]
-    public async Task<IActionResult> Register([FromBody] RegisterRequest? request)
+    public async Task<IActionResult> Register(
+        [FromBody] PublicRegistrationRequest request,
+        [FromServices] ChatDbContext db,
+        [FromServices] IRegistrationMail mail,
+        [FromServices] ILogger<AuthController> logger,
+        CancellationToken cancellationToken)
     {
+        var password = "Aa1!" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         try
         {
-            var user = await _auth.RegisterAsync(request!);
+            var email = request.Email?.Trim();
+            var user = await _auth.RegisterAsync(new RegisterRequest
+            {
+                Username = request.Username?.Trim(),
+                Email = email,
+                Password = password
+            });
+
+            using var deliveryTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deliveryTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+            try
+            {
+                await mail.SendTemporaryPasswordAsync(email!, password, deliveryTimeout.Token);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning("Registration email delivery failed ({ErrorType}).", ex.GetType().Name);
+                return Error(new AuthException("REGISTRATION_EMAIL_FAILED",
+                    "Không gửi được mật khẩu tạm. Vui lòng thử đăng ký lại.", 503));
+            }
+
+            await transaction.CommitAsync(CancellationToken.None);
             return StatusCode(StatusCodes.Status201Created, user);
         }
         catch (AuthException ex)

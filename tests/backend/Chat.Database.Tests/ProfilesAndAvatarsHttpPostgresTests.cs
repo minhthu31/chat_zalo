@@ -40,6 +40,7 @@ public class ProfilesAndAvatarsHttpPostgresTests
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            builder.ConfigureServices(services => services.AddSingleton<Chat.Api.Services.IRegistrationMail, RegistrationTestMail>());
             var cs = Environment.GetEnvironmentVariable("CHAT_TEST_CONNECTION_STRING")
                 ?? throw new InvalidOperationException("Set CHAT_TEST_CONNECTION_STRING to a migrated test database.");
             var database = new NpgsqlConnectionStringBuilder(cs).Database ?? "";
@@ -117,13 +118,14 @@ public class ProfilesAndAvatarsHttpPostgresTests
         public async Task<Guid> Register()
         {
             var name = "prof" + Guid.NewGuid().ToString("N");
-            var r = await Send(HttpMethod.Post, "/api/auth/register", new { username = name, email = name + "@example.com", password = "Review123!" });
+            var r = await Send(HttpMethod.Post, "/api/auth/register", new { username = name, email = name + "@example.com" });
             Assert.Equal(HttpStatusCode.Created, r.StatusCode);
             var id = (await Json(r)).GetProperty("id").GetGuid();
-            Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = "Review123!" })).StatusCode);
+            var temporaryPassword = RegistrationTestMail.TakePassword(name + "@example.com");
+            Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "/api/auth/login", new { usernameOrEmail = name, password = temporaryPassword })).StatusCode);
             using var changed = await Send(HttpMethod.Post, "/api/auth/change-password", new
             {
-                currentPassword = "Review123!",
+                currentPassword = temporaryPassword,
                 newPassword = "ReviewChanged123!"
             });
             Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);

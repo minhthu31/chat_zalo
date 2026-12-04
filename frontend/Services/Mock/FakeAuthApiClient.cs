@@ -31,7 +31,7 @@ public class FakeAuthApiClient : IAuthApiClient
             Username = request.Username,
             DisplayName = request.Username
         };
-        _accounts.Add(new FakeAccount(user, request.Email, request.Password));
+        _accounts.Add(new FakeAccount(user, request.Email, "Password123!"));
         return user; // theo hợp đồng: đăng ký xong KHÔNG tự đăng nhập
     }
 
