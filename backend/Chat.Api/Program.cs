@@ -189,6 +189,7 @@ builder.Services.AddScoped<IGroupService, Chat.Infrastructure.Services.GroupServ
 
 builder.Services.AddHttpClient("Gmail");
 builder.Services.AddSingleton<PasswordRecovery>();
+builder.Services.AddSingleton<IRegistrationMail>(services => services.GetRequiredService<PasswordRecovery>());
 builder.Services.AddHostedService(services => services.GetRequiredService<PasswordRecovery>());
 builder.Services.AddRateLimiter(options =>
 {

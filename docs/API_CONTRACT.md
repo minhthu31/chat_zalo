@@ -66,15 +66,16 @@ Quy định:
 | GET | `/api/auth/me` | Lấy tài khoản hiện tại |
 | GET | `/api/auth/csrf` | Cấp CSRF token |
 
-**RegisterRequest**
+**PublicRegistrationRequest**
 
 ```json
 {
   "username": "user01",
-  "email": "user01@example.com",
-  "password": "123!"
+  "email": "user01@example.com"
 }
 ```
+
+`POST /api/auth/register` sinh mật khẩu tạm và gửi đến email đăng ký. Phản hồi `201` chỉ chứa thông tin tài khoản. Nếu gửi thất bại, API trả `503 REGISTRATION_EMAIL_FAILED` và có thể đăng ký lại. Sau lần đăng nhập đầu tiên, người dùng phải đổi mật khẩu rồi đăng nhập lại.
 
 **LoginRequest**
 

@@ -17,7 +17,7 @@ public sealed class PasswordRecovery(
     IServiceScopeFactory scopes,
     IConfiguration configuration,
     IHttpClientFactory httpClients,
-    ILogger<PasswordRecovery> logger) : BackgroundService
+    ILogger<PasswordRecovery> logger) : BackgroundService, IRegistrationMail
 {
     private static readonly TimeSpan CodeLifetime = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan ResendDelay = TimeSpan.FromMinutes(1);
@@ -62,6 +62,19 @@ public sealed class PasswordRecovery(
             });
             return true;
         }
+    }
+
+    public async Task SendTemporaryPasswordAsync(string email, string password, CancellationToken cancellationToken)
+    {
+        if (!IsConfigured)
+            throw new InvalidOperationException("Email delivery is not configured.");
+
+        const string subject = "together - Mật khẩu tạm";
+        var body = $"Mật khẩu tạm của bạn là: {password}\nHãy đổi mật khẩu ngay sau lần đăng nhập đầu tiên.";
+        if (UseGmail)
+            await SendWithGmailAsync(email, subject, body, cancellationToken);
+        else
+            await SendWithSmtpAsync(email, subject, body, cancellationToken);
     }
 
     public (Guid UserId, string Token)? Consume(string key, string code)

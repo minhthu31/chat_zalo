@@ -33,6 +33,7 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            builder.ConfigureServices(services => services.AddSingleton<Chat.Api.Services.IRegistrationMail, RegistrationTestMail>());
             var cs = Environment.GetEnvironmentVariable("CHAT_TEST_CONNECTION_STRING")
                 ?? throw new InvalidOperationException("Set CHAT_TEST_CONNECTION_STRING to a migrated test database.");
             var database = new NpgsqlConnectionStringBuilder(cs).Database ?? "";
@@ -108,21 +109,21 @@ public sealed class PinnedMessageCommandsHttpPostgresTests
             var register = await Send(HttpMethod.Post, "/api/auth/register", new
             {
                 username = name,
-                email = name + "@example.com",
-                password = "Review123!"
+                email = name + "@example.com"
             });
             Assert.Equal(HttpStatusCode.Created, register.StatusCode);
             var id = (await Json(register)).GetProperty("id").GetGuid();
 
+            var temporaryPassword = RegistrationTestMail.TakePassword(name + "@example.com");
             var login = await Send(HttpMethod.Post, "/api/auth/login", new
             {
                 usernameOrEmail = name,
-                password = "Review123!"
+                password = temporaryPassword
             });
             Assert.Equal(HttpStatusCode.OK, login.StatusCode);
             using var changed = await Send(HttpMethod.Post, "/api/auth/change-password", new
             {
-                currentPassword = "Review123!",
+                currentPassword = temporaryPassword,
                 newPassword = "ReviewChanged123!"
             });
             Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);

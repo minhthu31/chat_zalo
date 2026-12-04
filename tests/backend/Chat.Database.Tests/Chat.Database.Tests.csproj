@@ -20,4 +20,7 @@
     <ProjectReference Include="..\..\..\backend\Chat.Infrastructure\Chat.Infrastructure.csproj" />
     <ProjectReference Include="..\..\..\backend\Chat.Application\Chat.Application.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../RegistrationTestMail.cs" Link="RegistrationTestMail.cs" />
+  </ItemGroup>
 </Project>

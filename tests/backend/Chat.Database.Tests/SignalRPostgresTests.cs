@@ -39,6 +39,7 @@ public sealed class SignalRPostgresTests
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            builder.ConfigureServices(services => services.AddSingleton<Chat.Api.Services.IRegistrationMail, RegistrationTestMail>());
             var cs = Environment.GetEnvironmentVariable("CHAT_TEST_CONNECTION_STRING")
                 ?? throw new InvalidOperationException("Set CHAT_TEST_CONNECTION_STRING to a migrated dedicated test database.");
             if (!(new NpgsqlConnectionStringBuilder(cs).Database ?? "").Contains("_test", StringComparison.OrdinalIgnoreCase))
@@ -182,13 +183,14 @@ public sealed class SignalRPostgresTests
         public async Task<Guid> LoginNew()
         {
             var username = "s9" + Guid.NewGuid().ToString("N");
-            var register = await Send(HttpMethod.Post, "api/auth/register", new { username, email = username + "@example.com", password = "Task9Test123!" });
+            var register = await Send(HttpMethod.Post, "api/auth/register", new { username, email = username + "@example.com" });
             Assert.Equal(HttpStatusCode.Created, register.StatusCode);
             var user = await register.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-            Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "api/auth/login", new { usernameOrEmail = username, password = "Task9Test123!" })).StatusCode);
+            var temporaryPassword = RegistrationTestMail.TakePassword(username + "@example.com");
+            Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "api/auth/login", new { usernameOrEmail = username, password = temporaryPassword })).StatusCode);
 
             var changedPassword = "Task9Changed123!";
-            var changeRes = await Send(HttpMethod.Post, "api/auth/change-password", new { currentPassword = "Task9Test123!", newPassword = changedPassword });
+            var changeRes = await Send(HttpMethod.Post, "api/auth/change-password", new { currentPassword = temporaryPassword, newPassword = changedPassword });
             Assert.Equal(HttpStatusCode.NoContent, changeRes.StatusCode);
             Assert.Equal(HttpStatusCode.OK, (await Send(HttpMethod.Post, "api/auth/login", new { usernameOrEmail = username, password = changedPassword })).StatusCode);
 

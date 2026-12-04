@@ -52,7 +52,10 @@ public sealed class AuthChangePasswordApiTests
                 }));
 
             builder.ConfigureTestServices(services =>
-                services.AddDbContext<ChatDbContext>(options => options.UseNpgsql(connectionString)));
+                {
+                    services.AddSingleton<Chat.Api.Services.IRegistrationMail, RegistrationTestMail>();
+                    services.AddDbContext<ChatDbContext>(options => options.UseNpgsql(connectionString));
+                });
         });
 
         try
@@ -303,13 +306,21 @@ public sealed class AuthChangePasswordApiTests
             Assert.Equal(HttpStatusCode.Unauthorized, anonProvision.StatusCode);
         }
 
-        // 2. Đăng ký qua /api/auth/register -> MustChangePassword = true
+        RegistrationTestMail.FailNextDelivery(email);
+        await GetCsrfAsync(client);
+        using (var failedDelivery = await client.PostAsJsonAsync("/api/auth/register", new { username, email }))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, failedDelivery.StatusCode);
+            var error = await failedDelivery.Content.ReadFromJsonAsync<ErrorBody>();
+            Assert.Equal("REGISTRATION_EMAIL_FAILED", error!.Code);
+        }
+
+        // Retrying the same registration must work after the failed delivery rolls back.
         await GetCsrfAsync(client);
         using (var registerResponse = await client.PostAsJsonAsync("/api/auth/register", new
         {
             username,
-            email,
-            password = InitialPassword
+            email
         }))
         {
             Assert.Equal(HttpStatusCode.Created, registerResponse.StatusCode);
@@ -318,8 +329,11 @@ public sealed class AuthChangePasswordApiTests
             Assert.True(created!.MustChangePassword);
         }
 
+        var temporaryPassword = RegistrationTestMail.TakePassword(email);
+        Assert.Matches("^(?=.*[A-Z])(?=.*[a-z])(?=.*[0-9])(?=.*[!]).{8,}$", temporaryPassword);
+
         // 3. Đăng nhập nhận cờ true và bị chặn vào chat (403 PASSWORD_CHANGE_REQUIRED)
-        using (var loginResponse = await LoginAsync(client, username, InitialPassword))
+        using (var loginResponse = await LoginAsync(client, username, temporaryPassword))
         {
             Assert.Equal(HttpStatusCode.OK, loginResponse.StatusCode);
             var loginBody = await loginResponse.Content.ReadFromJsonAsync<UserBody>();
@@ -344,8 +358,8 @@ public sealed class AuthChangePasswordApiTests
         await GetCsrfAsync(client);
         using (var samePasswordResponse = await client.PostAsJsonAsync("/api/auth/change-password", new
         {
-            currentPassword = InitialPassword,
-            newPassword = InitialPassword
+            currentPassword = temporaryPassword,
+            newPassword = temporaryPassword
         }))
         {
             Assert.Equal(HttpStatusCode.BadRequest, samePasswordResponse.StatusCode);
@@ -368,7 +382,7 @@ public sealed class AuthChangePasswordApiTests
         await GetCsrfAsync(client);
         using (var changeSuccess = await client.PostAsJsonAsync("/api/auth/change-password", new
         {
-            currentPassword = InitialPassword,
+            currentPassword = temporaryPassword,
             newPassword = NewPassword
         }))
         {

@@ -19,13 +19,7 @@
         <ValidationMessage For="() => _model.Email" />
     </div>
 
-    <div class="field">
-        <label for="password">Mật khẩu</label>
-        <InputText id="password" type="@(_showPassword ? "text" : "password")" autocomplete="new-password" @bind-Value="_model.Password" />
-        <ValidationMessage For="() => _model.Password" />
-        <label class="show-pw"><input type="checkbox" @bind="_showPassword" /> Hiện mật khẩu</label>
-        <p class="hint">Mật khẩu cần ít nhất 6 ký tự, có chữ hoa, chữ số và ký tự đặc biệt (ví dụ Passw0rd!x).</p>
-    </div>
+    <p class="hint">Mật khẩu tạm sẽ được gửi đến email bạn đăng ký.</p>
 
     @if (_error is not null)
     {
@@ -43,9 +37,6 @@
     private string? _error;
     private bool _busy;
 
-    // Tích vào ô "Hiện mật khẩu" thì ô nhập đổi từ type="password" sang type="text" để nhìn thấy chữ đã gõ
-    private bool _showPassword;
-
     private async Task SubmitAsync()
     {
         _busy = true;
@@ -56,8 +47,7 @@
             await AuthApi.RegisterAsync(new RegisterRequest
             {
                 Username = _model.Username.Trim(),
-                Email = _model.Email.Trim(),
-                Password = _model.Password
+                Email = _model.Email.Trim()
             });
             await OnSuccess.InvokeAsync();
         }
@@ -71,6 +61,7 @@
                 "CONFLICT" => "Tên đăng nhập hoặc email đã được sử dụng.",
                 "INVALID_CSRF_TOKEN" => "Phiên làm việc hết hạn, vui lòng tải lại trang.",
                 "VALIDATION_ERROR" => "Dữ liệu nhập chưa hợp lệ.",
+                "REGISTRATION_EMAIL_FAILED" => "Không gửi được mật khẩu tạm. Vui lòng thử đăng ký lại.",
                 _ => "Không thể đăng ký, vui lòng thử lại."
             };
         }
@@ -89,7 +80,5 @@
         [EmailAddress(ErrorMessage = "Email không hợp lệ.")]
         public string Email { get; set; } = "";
 
-        [Required(ErrorMessage = "Vui lòng nhập mật khẩu.")]
-        public string Password { get; set; } = "";
     }
 }
