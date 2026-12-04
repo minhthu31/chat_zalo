@@ -27,7 +27,7 @@ public sealed class PasswordRecovery(
     private readonly object gate = new();
     private readonly Channel<Delivery> queue = Channel.CreateBounded<Delivery>(64);
 
-    private sealed record Delivery(string Email, string Key);
+    private sealed record Delivery(string Username, string Email, (string Username, string Email) Key);
     private sealed record Challenge(Guid UserId, string Token, byte[] Digest, int AttemptsLeft, DateTimeOffset Expires);
 
     private IConfigurationSection Gmail => configuration.GetSection("PasswordRecovery:Gmail");
@@ -45,14 +45,14 @@ public sealed class PasswordRecovery(
           (string.IsNullOrWhiteSpace(configuration["PasswordRecovery:Smtp:Username"]) ||
            !string.IsNullOrWhiteSpace(configuration["PasswordRecovery:Smtp:Password"]));
 
-    public bool Enqueue(string email, string key)
+    public bool Enqueue(string username, string email, (string Username, string Email) key)
     {
         lock (gate)
         {
             if (cache.TryGetValue((key, "resend"), out _))
                 return true;
 
-            if (!queue.Writer.TryWrite(new Delivery(email, key)))
+            if (!queue.Writer.TryWrite(new Delivery(username, email, key)))
                 return false;
 
             cache.Set((key, "resend"), true, new MemoryCacheEntryOptions
@@ -64,20 +64,20 @@ public sealed class PasswordRecovery(
         }
     }
 
-    public async Task SendTemporaryPasswordAsync(string email, string password, CancellationToken cancellationToken)
+    public async Task SendTemporaryPasswordAsync(string email, string username, string password, CancellationToken cancellationToken)
     {
         if (!IsConfigured)
             throw new InvalidOperationException("Email delivery is not configured.");
 
         const string subject = "together - Mật khẩu tạm";
-        var body = $"Mật khẩu tạm của bạn là: {password}\nHãy đổi mật khẩu ngay sau lần đăng nhập đầu tiên.";
+        var body = $"Tên đăng nhập: {username}\nMật khẩu tạm: {password}\nHãy đổi mật khẩu ngay sau lần đăng nhập đầu tiên.";
         if (UseGmail)
             await SendWithGmailAsync(email, subject, body, cancellationToken);
         else
             await SendWithSmtpAsync(email, subject, body, cancellationToken);
     }
 
-    public (Guid UserId, string Token)? Consume(string key, string code)
+    public (Guid UserId, string Token)? Consume((string Username, string Email) key, string code)
     {
         lock (gate)
         {
@@ -125,8 +125,8 @@ public sealed class PasswordRecovery(
     {
         using var scope = scopes.CreateScope();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        var user = await users.FindByEmailAsync(request.Email);
-        if (string.IsNullOrWhiteSpace(user?.Email)) return;
+        var user = await users.FindByNameAsync(request.Username);
+        if (string.IsNullOrWhiteSpace(user?.Email) || user.NormalizedEmail != users.NormalizeEmail(request.Email)) return;
 
         var code = RandomNumberGenerator.GetInt32(1_000_000).ToString("D6", CultureInfo.InvariantCulture);
         var token = await users.GeneratePasswordResetTokenAsync(user);
@@ -134,7 +134,7 @@ public sealed class PasswordRecovery(
             DateTimeOffset.UtcNow.Add(CodeLifetime));
 
         const string subject = "Chat Zalo - Mã đặt lại mật khẩu";
-        var body = $"Mã đặt lại mật khẩu của bạn là {code}. Mã có hiệu lực trong 10 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.";
+        var body = $"Mã đặt lại mật khẩu cho tài khoản {user.UserName} là {code}. Mã có hiệu lực trong 10 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.";
 
         lock (gate) Store(request.Key, challenge);
         try
@@ -199,7 +199,7 @@ public sealed class PasswordRecovery(
         response.EnsureSuccessStatusCode();
     }
 
-    private void Store(string key, Challenge challenge) =>
+    private void Store((string Username, string Email) key, Challenge challenge) =>
         cache.Set((key, "code"), challenge, new MemoryCacheEntryOptions
         {
             AbsoluteExpiration = challenge.Expires,

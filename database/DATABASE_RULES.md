@@ -16,7 +16,7 @@
 
 - `ApplicationUser : IdentityUser<Guid>` trong `Chat.Infrastructure/Identity/`, ánh xạ bảng `Users` và có `DisplayName`.
 - `ChatDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>`; **không tạo Entity/bảng Users thứ hai**.
-- `NormalizedUserName`, `NormalizedEmail` phải có UNIQUE phù hợp; không mặc định Identity bảo đảm email unique.
+- `NormalizedUserName` có chỉ mục UNIQUE. `NormalizedEmail` có chỉ mục thường vì nhiều tài khoản có thể dùng chung email.
 - Các bảng Identity đi kèm: `Roles`, `UserRoles`, `UserClaims`, `RoleClaims`, `UserLogins`, `UserTokens`.
 
 ## 2. Các bảng Sprint 1 – Giữ nguyên

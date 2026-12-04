@@ -8,7 +8,7 @@ internal sealed class RegistrationTestMail : IRegistrationMail
 
     public static void FailNextDelivery(string email) => FailedDeliveries[email] = 0;
 
-    public Task SendTemporaryPasswordAsync(string email, string password, CancellationToken cancellationToken)
+    public Task SendTemporaryPasswordAsync(string email, string username, string password, CancellationToken cancellationToken)
     {
         if (FailedDeliveries.TryRemove(email, out _))
             throw new InvalidOperationException("Simulated registration email failure.");
