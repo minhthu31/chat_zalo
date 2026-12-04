@@ -9,6 +9,7 @@ namespace chat_zalo.Services
 {
     public interface IChatNotificationService : IConversationEventPublisher
     {
+        Task NotifyPinnedMessagesChangedAsync(Guid conversationId);
     }
 
     public class ChatNotificationService : IChatNotificationService, IReceiptEventPublisher
@@ -61,6 +62,25 @@ namespace chat_zalo.Services
                     latestSeq = latestSeq
                 });
             }
+        }
+
+        public async Task NotifyPinnedMessagesChangedAsync(Guid conversationId)
+        {
+            var kind = await _dbContext.Conversations.AsNoTracking()
+                .Where(c => c.Id == conversationId)
+                .Select(c => c.Kind)
+                .SingleOrDefaultAsync();
+
+            var recipients = kind switch
+            {
+                "Group" => await GetGroupRecipientsAsync(conversationId),
+                "Direct" => await GetDirectRecipientsAsync(conversationId),
+                _ => []
+            };
+            var connections = _tracker.GetActiveConnectionsForConversation(conversationId, recipients);
+            if (connections.Count > 0)
+                await _hubContext.Clients.Clients(connections.ToArray())
+                    .SendAsync("PinnedMessagesChanged", conversationId);
         }
 
         /// <summary>

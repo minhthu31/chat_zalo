@@ -222,6 +222,7 @@
         hub.ConversationChanged += OnChanged;
         hub.Reconnected += OnReconnected;
         hub.ReceiptChanged += OnReceiptChanged;
+        hub.PinnedMessagesChanged += OnPinnedMessagesChanged;
         hub.StatusChanged += OnConnectionChanged;
         hub.SubscriptionFailed += OnSubscriptionFailed;
         groupConversations = new GroupAwareConversations(conversationsApi, GroupApi);
@@ -629,6 +630,12 @@
 
     private void OnPinsChanged() => _ = InvokeAsync(() => { if (!disposed) StateHasChanged(); });
 
+    private Task OnPinnedMessagesChanged(Guid conversationId) => InvokeAsync(async () =>
+    {
+        if (!disposed && Auth.IsAuthenticated && session?.State.SelectedId == conversationId && pins is not null)
+            await pins.LoadAsync(conversationId);
+    });
+
     // Ghim / bỏ ghim một tin của hội thoại đang mở (PUT/DELETE kèm CSRF, xong thì tải lại danh sách ghim)
     private Task TogglePinAsync(Guid messageId) =>
         session?.State.SelectedId is Guid id && pins is not null ? pins.ToggleAsync(id, messageId) : Task.CompletedTask;
@@ -721,6 +728,7 @@
             hub.ConversationChanged -= OnChanged;
             hub.Reconnected -= OnReconnected;
             hub.ReceiptChanged -= OnReceiptChanged;
+            hub.PinnedMessagesChanged -= OnPinnedMessagesChanged;
             hub.StatusChanged -= OnConnectionChanged;
             hub.SubscriptionFailed -= OnSubscriptionFailed;
         }

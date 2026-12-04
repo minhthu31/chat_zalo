@@ -23,7 +23,7 @@ public sealed class PinnedMessageCommandService : IPinnedMessageCommandService
         _blockService = blockService;
     }
 
-    public async Task PinAsync(
+    public async Task<bool> PinAsync(
         Guid currentUserId,
         Guid conversationId,
         Guid messageId,
@@ -121,9 +121,11 @@ public sealed class PinnedMessageCommandService : IPinnedMessageCommandService
                 messageId,
                 cancellationToken);
         }
+
+        return rowsAffected > 0;
     }
 
-    public async Task UnpinAsync(
+    public async Task<bool> UnpinAsync(
         Guid currentUserId,
         Guid conversationId,
         Guid messageId,
@@ -213,6 +215,8 @@ public sealed class PinnedMessageCommandService : IPinnedMessageCommandService
                 messageId,
                 cancellationToken);
         }
+
+        return rowsAffected > 0;
     }
 
     private async Task<string> EnsureAccessAndMessageAsync(
