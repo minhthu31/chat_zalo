@@ -11,7 +11,6 @@ public class SchemaConstraintsTests
 
     [Theory]
     [InlineData("INSERT INTO \"UserBlocks\" (\"BlockerUserId\", \"BlockedUserId\", \"CreatedAt\") VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000099', now())", "23503", "FK_UserBlocks_Users_BlockedUserId")]
-    [InlineData("UPDATE \"Users\" SET \"NormalizedEmail\"='SCHEMA_LOW@TEST' WHERE \"Id\"='00000000-0000-0000-0000-000000000002'", "23505", "EmailIndex")]
     [InlineData("UPDATE \"Friendships\" SET \"RequesterUserId\"='00000000-0000-0000-0000-000000000003'", "23514", "CK_Friendships_RequesterUserId")]
     [InlineData("UPDATE \"Friendships\" SET \"Status\"='Unknown'", "23514", "CK_Friendships_Status")]
     [InlineData("UPDATE \"Conversations\" SET \"LastMessageSeq\"=-1", "23514", "CK_Conversations_LastMessageSeq")]

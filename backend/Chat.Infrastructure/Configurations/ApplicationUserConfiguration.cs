@@ -35,7 +35,6 @@ public class ApplicationUserConfiguration : IEntityTypeConfiguration<Application
             .HasDatabaseName("UserNameIndex");
 
         builder.HasIndex(u => u.NormalizedEmail)
-            .IsUnique()
             .HasDatabaseName("EmailIndex");
     }
 }

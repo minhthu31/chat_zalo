@@ -19,11 +19,10 @@ public class FakeAuthApiClient : IAuthApiClient
         await Task.Delay(500); // giả vờ chờ mạng
 
         bool trung = _accounts.Any(a =>
-            a.User.Username.Equals(request.Username, StringComparison.OrdinalIgnoreCase) ||
-            a.Email.Equals(request.Email, StringComparison.OrdinalIgnoreCase));
+            a.User.Username.Equals(request.Username, StringComparison.OrdinalIgnoreCase));
 
         if (trung)
-            throw new ApiException(409, "CONFLICT", "Username or email already exists");
+            throw new ApiException(409, "USERNAME_ALREADY_EXISTS", "Username already exists");
 
         var user = new UserResponse
         {
@@ -40,12 +39,15 @@ public class FakeAuthApiClient : IAuthApiClient
         await Task.Delay(500);
 
         var nhap = request.UsernameOrEmail.Trim();
-        var acc = _accounts.FirstOrDefault(a =>
-            (a.User.Username.Equals(nhap, StringComparison.OrdinalIgnoreCase) ||
-             a.Email.Equals(nhap, StringComparison.OrdinalIgnoreCase))
-            && a.Password == request.Password);
-
+        var acc = _accounts.FirstOrDefault(a => a.User.Username.Equals(nhap, StringComparison.OrdinalIgnoreCase));
         if (acc is null)
+        {
+            var matches = _accounts.Where(a => a.Email.Equals(nhap, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if (matches.Length == 1)
+                acc = matches[0];
+        }
+
+        if (acc is null || acc.Password != request.Password)
             throw new ApiException(401, "INVALID_CREDENTIALS", "Invalid username or password");
 
         _current = acc.User;

@@ -30,7 +30,8 @@ public sealed class PasswordRecoveryController(
             });
 
         var email = request.Email.Trim();
-        if (!recovery.Enqueue(email, users.NormalizeEmail(email)!))
+        var username = request.Username.Trim();
+        if (!recovery.Enqueue(username, email, RecoveryKey(username, email)))
             return StatusCode(429);
 
         // The same result is returned for known and unknown email addresses.
@@ -41,11 +42,13 @@ public sealed class PasswordRecoveryController(
     public async Task<IActionResult> Reset(ResetPasswordRequest request)
     {
         var email = request.Email.Trim();
-        var challenge = recovery.Consume(users.NormalizeEmail(email)!, request.Code);
+        var username = request.Username.Trim();
+        var challenge = recovery.Consume(RecoveryKey(username, email), request.Code);
         if (challenge is not { } valid) return InvalidCode();
 
         var user = await users.FindByIdAsync(valid.UserId.ToString());
-        if (user is null || user.NormalizedEmail != users.NormalizeEmail(email))
+        if (user is null || user.NormalizedEmail != users.NormalizeEmail(email) ||
+            user.NormalizedUserName != users.NormalizeName(username))
             return InvalidCode();
 
         var result = await users.ResetPasswordAsync(user, valid.Token, request.NewPassword);
@@ -61,6 +64,9 @@ public sealed class PasswordRecoveryController(
         });
     }
 
+    private (string Username, string Email) RecoveryKey(string username, string email) =>
+        (users.NormalizeName(username)!, users.NormalizeEmail(email)!);
+
     private BadRequestObjectResult InvalidCode() =>
         BadRequest(new AuthErrorResponse
         {
@@ -70,12 +76,18 @@ public sealed class PasswordRecoveryController(
 
     public sealed class ForgotPasswordRequest
     {
+        [Required, StringLength(100)]
+        public string Username { get; init; } = "";
+
         [Required, EmailAddress, StringLength(256)]
         public string Email { get; init; } = "";
     }
 
     public sealed class ResetPasswordRequest
     {
+        [Required, StringLength(100)]
+        public string Username { get; init; } = "";
+
         [Required, EmailAddress, StringLength(256)]
         public string Email { get; init; } = "";
 

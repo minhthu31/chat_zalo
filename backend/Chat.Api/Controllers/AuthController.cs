@@ -76,7 +76,7 @@ public sealed class AuthController : ControllerBase
             deliveryTimeout.CancelAfter(TimeSpan.FromSeconds(15));
             try
             {
-                await mail.SendTemporaryPasswordAsync(email!, password, deliveryTimeout.Token);
+                await mail.SendTemporaryPasswordAsync(email!, user.Username, password, deliveryTimeout.Token);
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
@@ -209,9 +209,6 @@ internal sealed class IdentityAccountGateway : IAccountGateway
         if (await _users.FindByNameAsync(userName) is not null)
             return new AccountCreateResult(AccountCreateStatus.DuplicateUserName);
 
-        if (await _users.FindByEmailAsync(email) is not null)
-            return new AccountCreateResult(AccountCreateStatus.DuplicateEmail);
-
         var user = new ApplicationUser
         {
             Id = Guid.NewGuid(),
@@ -231,8 +228,6 @@ internal sealed class IdentityAccountGateway : IAccountGateway
         {
             if (await _users.FindByNameAsync(userName) is not null)
                 return new AccountCreateResult(AccountCreateStatus.DuplicateUserName);
-            if (await _users.FindByEmailAsync(email) is not null)
-                return new AccountCreateResult(AccountCreateStatus.DuplicateEmail);
             throw;
         }
 
@@ -242,9 +237,6 @@ internal sealed class IdentityAccountGateway : IAccountGateway
         if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateUserName)))
             return new AccountCreateResult(AccountCreateStatus.DuplicateUserName);
 
-        if (result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateEmail)))
-            return new AccountCreateResult(AccountCreateStatus.DuplicateEmail);
-
         return new AccountCreateResult(
             AccountCreateStatus.InvalidInput,
             Error: string.Join(" ", result.Errors.Select(e => e.Description)));
@@ -252,8 +244,18 @@ internal sealed class IdentityAccountGateway : IAccountGateway
 
     public async Task<CredentialResult> VerifyCredentialsAsync(string usernameOrEmail, string password)
     {
-        var user = await _users.FindByNameAsync(usernameOrEmail)
-                   ?? await _users.FindByEmailAsync(usernameOrEmail);
+        var user = await _users.FindByNameAsync(usernameOrEmail);
+        if (user is null)
+        {
+            var normalizedEmail = _users.NormalizeEmail(usernameOrEmail);
+            var matches = await _users.Users.Where(u => u.NormalizedEmail == normalizedEmail)
+                .Take(2)
+                .ToListAsync();
+
+            // A shared email cannot identify a single account.
+            if (matches.Count == 1)
+                user = matches[0];
+        }
 
         if (user is null)
             return new CredentialResult(CredentialStatus.InvalidCredentials);

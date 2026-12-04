@@ -404,5 +404,23 @@ public sealed class AuthChangePasswordApiTests
 
         using var allowedHub = await reloginClient.PostAsync("/hubs/chat/negotiate?negotiateVersion=1", null);
         Assert.Equal(HttpStatusCode.OK, allowedHub.StatusCode);
+
+        using var secondClient = factory.CreateClient();
+        var secondUsername = $"second_{id:N}";
+        await GetCsrfAsync(secondClient);
+        using var secondRegistration = await secondClient.PostAsJsonAsync("/api/auth/register", new
+        {
+            username = secondUsername,
+            email
+        });
+        Assert.Equal(HttpStatusCode.Created, secondRegistration.StatusCode);
+        var secondPassword = RegistrationTestMail.TakePassword(email);
+        using var ambiguousLogin = await LoginAsync(secondClient, email, secondPassword);
+        Assert.Equal(HttpStatusCode.Unauthorized, ambiguousLogin.StatusCode);
+        using var secondLogin = await LoginAsync(secondClient, secondUsername, secondPassword);
+        Assert.Equal(HttpStatusCode.OK, secondLogin.StatusCode);
+        var secondUser = await secondLogin.Content.ReadFromJsonAsync<UserBody>();
+        Assert.Equal(secondUsername, secondUser!.Username);
+        Assert.True(secondUser.MustChangePassword);
     }
 }

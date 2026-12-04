@@ -62,7 +62,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 
 builder.Services.AddIdentityCore<ApplicationUser>(options =>
 {
-    options.User.RequireUniqueEmail = true;
+    options.User.RequireUniqueEmail = false;
 })
 .AddRoles<IdentityRole<Guid>>()
 .AddEntityFrameworkStores<ChatDbContext>()

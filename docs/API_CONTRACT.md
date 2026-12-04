@@ -77,6 +77,8 @@ Quy định:
 
 `POST /api/auth/register` sinh mật khẩu tạm và gửi đến email đăng ký. Phản hồi `201` chỉ chứa thông tin tài khoản. Nếu gửi thất bại, API trả `503 REGISTRATION_EMAIL_FAILED` và có thể đăng ký lại. Sau lần đăng nhập đầu tiên, người dùng phải đổi mật khẩu rồi đăng nhập lại.
 
+Nhiều tài khoản có thể dùng chung email nếu tên đăng nhập khác nhau. Khi dùng chung email, đăng nhập bằng tên đăng nhập. Quên mật khẩu gửi `{username,email}` đến `POST /api/auth/forgot-password`. Đặt lại mật khẩu gửi `{username,email,code,newPassword}` đến `POST /api/auth/reset-password`. Mã PIN chỉ dùng được với tài khoản đã yêu cầu.
+
 **LoginRequest**
 
 ```json
