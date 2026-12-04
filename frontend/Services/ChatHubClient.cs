@@ -12,6 +12,7 @@ public sealed class ChatHubClient(HttpClient http) : IAsyncDisposable
     public event Func<ConversationChanged, Task>? ConversationChanged;
     // Ai đó vừa đổi mốc đã nhận / đã xem (hợp đồng Sprint 3, mục 6)
     public event Func<MessageReceiptChanged, Task>? ReceiptChanged;
+    public event Func<Guid, Task>? PinnedMessagesChanged;
     // Backend contract: PresenceStatus(UserId, IsOnline, LastSeenAt).
     public event Func<PresenceChangedDto, Task>? PresenceChanged;
     public event Func<Task>? Reconnected;
@@ -41,6 +42,11 @@ public sealed class ChatHubClient(HttpClient http) : IAsyncDisposable
                 {
                     if (!disposed && ReceiptChanged is { } handlers)
                         foreach (Func<MessageReceiptChanged, Task> handler in handlers.GetInvocationList()) await handler(change);
+                });
+                connection.On<Guid>("PinnedMessagesChanged", async conversationId =>
+                {
+                    if (!disposed && PinnedMessagesChanged is { } handlers)
+                        foreach (Func<Guid, Task> handler in handlers.GetInvocationList()) await handler(conversationId);
                 });
                 connection.On<PresenceChangedDto>("PresenceChanged", async change =>
                 {

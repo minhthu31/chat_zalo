@@ -92,6 +92,23 @@ public sealed class SignalRPostgresTests
         var message = await sent.Content.ReadFromJsonAsync<Chat.Application.DTOs.Messages.MessageResponse>();
         var ea = await a.Next(); var eb = await b.Next();
         Assert.Equal(cid, ea.ConversationId); Assert.Equal(1, ea.LatestSeq); Assert.Equal(ea, eb);
+        var pinChanges = Channel.CreateUnbounded<Guid>();
+        using var pinSubscription = b.Hub!.On<Guid>("PinnedMessagesChanged", id => pinChanges.Writer.TryWrite(id));
+        var outsiderPinChanges = Channel.CreateUnbounded<Guid>();
+        using var outsiderSubscription = x.Hub!.On<Guid>("PinnedMessagesChanged", id => outsiderPinChanges.Writer.TryWrite(id));
+        using var pinTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var pinPath = $"api/conversations/{cid}/pins/{message!.Id}";
+        Assert.Equal(HttpStatusCode.NoContent, (await a.Send(HttpMethod.Put, pinPath)).StatusCode);
+        Assert.Equal(cid, await pinChanges.Reader.ReadAsync(pinTimeout.Token));
+        var listedPins = await b.Send(HttpMethod.Get, $"api/conversations/{cid}/pins");
+        Assert.Equal(HttpStatusCode.OK, listedPins.StatusCode);
+        var pins = await listedPins.Content.ReadFromJsonAsync<Chat.Application.DTOs.Messages.PinnedMessageDto[]>();
+        Assert.Equal(message.Id, Assert.Single(pins!).MessageId);
+        Assert.Equal(HttpStatusCode.NoContent, (await a.Send(HttpMethod.Delete, pinPath)).StatusCode);
+        Assert.Equal(cid, await pinChanges.Reader.ReadAsync(pinTimeout.Token));
+        var clearedPins = await b.Send(HttpMethod.Get, $"api/conversations/{cid}/pins");
+        Assert.Equal(HttpStatusCode.OK, clearedPins.StatusCode);
+        Assert.Empty((await clearedPins.Content.ReadFromJsonAsync<Chat.Application.DTOs.Messages.PinnedMessageDto[]>())!);
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<ChatDbContext>();
@@ -105,6 +122,7 @@ public sealed class SignalRPostgresTests
         await None(a, b, x);
 
         // Concurrent identical retry allocates one seq and emits one event.
+        Assert.False(outsiderPinChanges.Reader.TryRead(out _));
         var retry = new { clientMessageId = Guid.NewGuid(), body = "concurrent retry" };
         var concurrent = await Task.WhenAll(a.Send(HttpMethod.Post, path, retry), a.Send(HttpMethod.Post, path, retry));
         Assert.Single(concurrent, r => r.StatusCode == HttpStatusCode.Created);
