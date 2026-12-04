@@ -68,7 +68,10 @@
             _module = module;
             _reference = DotNetObjectReference.Create(this);
         }
-        await _module.InvokeVoidAsync("bind", _element, _reference, ConversationId.ToString(), HasOlder && !Loading, Items.Count);
+        var latestSeq = Items.LastOrDefault()?.Seq ?? 0;
+        var latestOwnSeq = Items.LastOrDefault(message => message.SenderUserId == CurrentUserId)?.Seq ?? 0;
+        await _module.InvokeVoidAsync("bind", _element, _reference, ConversationId.ToString(),
+            HasOlder && !Loading, latestSeq, latestOwnSeq);
 
         if (_tracker is null)
         {

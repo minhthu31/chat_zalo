@@ -1,9 +1,9 @@
 const bindings = new WeakMap();
-export function bind(element, receiver, conversation, enabled, count) {
+export function bind(element, receiver, conversation, enabled, latestSeq, latestOwnSeq) {
     let state = bindings.get(element);
     const first = !state;
     if (!state) {
-        state = { receiver, conversation, enabled, busy: false };
+        state = { receiver, conversation, enabled, busy: false, scrollRevision: 0 };
         // pinned: người dùng đang ở (gần) cuối cuộc trò chuyện. Ảnh tải xong sau đó làm khung dài thêm thì giữ họ ở cuối.
         const updatePinned = () => { state.pinned = element.scrollHeight - element.scrollTop - element.clientHeight < 80; };
         state.pinned = true;
@@ -18,18 +18,26 @@ export function bind(element, receiver, conversation, enabled, count) {
             const height = element.scrollHeight;
             const top = element.scrollTop;
             const owner = state.conversation;
+            const scrollRevision = state.scrollRevision;
             try {
                 await state.receiver.invokeMethodAsync('LoadOlderFromScroll');
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-                if (state.conversation === owner) element.scrollTop = top + element.scrollHeight - height;
+                if (state.conversation === owner && state.scrollRevision === scrollRevision)
+                    element.scrollTop = top + element.scrollHeight - height;
             } finally { state.busy = false; }
         };
         element.addEventListener('scroll', state.listener);
         bindings.set(element, state);
     }
-    if (first || state.conversation !== conversation || (!state.count && count))
+    const switched = first || state.conversation !== conversation;
+    const hasNewMessage = latestSeq > state.latestSeq;
+    const sentNewMessage = latestOwnSeq > state.latestSeq;
+    if (switched || (!state.latestSeq && latestSeq) || sentNewMessage || (hasNewMessage && state.pinned)) {
+        state.scrollRevision++;
+        state.pinned = true;
         element.scrollTop = element.scrollHeight;
-    state.count = count;
+    }
+    state.latestSeq = switched ? latestSeq : Math.max(state.latestSeq ?? 0, latestSeq);
     state.receiver = receiver;
     state.conversation = conversation;
     state.enabled = enabled;
